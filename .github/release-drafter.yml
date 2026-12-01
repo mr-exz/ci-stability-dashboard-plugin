@@ -1,2 +1,38 @@
-# Release notes drafted from pull request labels: https://github.com/jenkinsci/.github/blob/master/.github/release-drafter.adoc
-_extends: .github
+# Release notes drafted from pull request titles, grouped by label: the categories of the jenkinsci organization
+# (https://github.com/jenkinsci/.github/blob/master/.github/release-drafter.yml). After hosting this file can be
+# replaced by the single line "_extends: .github" to follow the organization's defaults.
+name-template: $RESOLVED_VERSION
+tag-template: $RESOLVED_VERSION
+categories:
+  - title: 💥 Breaking changes
+    labels: [breaking]
+  - title: 🚨 Removed
+    labels: [removed]
+  - title: 🎉 Major features and improvements
+    labels: [major-enhancement, major-rfe]
+  - title: 🐛 Major bug fixes
+    labels: [major-bug]
+  - title: ⚠️ Deprecated
+    labels: [deprecated]
+  - title: 🚀 New features and improvements
+    labels: [enhancement, feature, rfe]
+  - title: 🐛 Bug fixes
+    labels: [bug, fix, bugfix, regression, regression-fix]
+  - title: 🌐 Localization and translation
+    labels: [localization]
+  - title: 👷 Changes for plugin developers
+    labels: [developer]
+  - title: 📝 Documentation updates
+    labels: [documentation]
+  - title: 👻 Maintenance
+    labels: [chore, internal, maintenance]
+  - title: 🚦 Tests
+    labels: [test, tests]
+  - title: 📦 Dependency updates
+    labels: [dependencies]
+    collapse-after: 15
+exclude-labels: [reverted, no-changelog, skip-changelog, invalid]
+change-template: '* $TITLE (#$NUMBER) @$AUTHOR'
+template: |
+  <!-- Optional: add a release summary here -->
+  $CHANGES

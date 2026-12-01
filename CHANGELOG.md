@@ -1,7 +1,15 @@
 # Changelog
 
-Releases on GitHub take their notes from the section of their version here.
-After hosting in the jenkinsci organization, notes are drafted from pull request labels on GitHub Releases.
+Each pull request adds its lines under `## Unreleased` (and the same text in its description). A release puts
+that section on top of its notes on [GitHub Releases](https://github.com/mr-exz/ci-stability-dashboard-plugin/releases),
+followed by the list of merged pull requests, and renames it here to the version. Versions after 1.0.1 are
+`<commit count>.v<commit hash>`, which Jenkins treats as newer than 1.0.1.
+
+## Unreleased
+
+- Releases follow the Jenkins way: merging a pull request labelled `enhancement`, `bug`, `dependencies`, … releases
+  version `<commit count>.v<commit hash>`, with release notes drafted from pull request titles.
+- Plugin description in the plugin manager updated.
 
 ## 1.0.1
 

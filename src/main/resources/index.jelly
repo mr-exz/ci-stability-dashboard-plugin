@@ -1,4 +1,6 @@
 <?jelly escape-by-default='true'?>
 <div>
-    Build and pull-request statistics (counts, durations, validation times) collected from Jenkins and Bitbucket.
+    Records runs and Pipeline stages of chosen jobs into a local store: success rate, duration and flakiness
+    trends per job and branch lane, delivery lead times across jobs, Prometheus metrics, and chat alerts when a
+    job turns red, slow or flaky.
 </div>
