@@ -7,6 +7,8 @@ followed by the list of merged pull requests, and renames it here to the version
 
 ## Unreleased
 
+## 8.vda_a_5e0f45f73 (2026-12-01)
+
 - New alert **Build time** (per view, `alerts.buildTime`): the newest finished run of a branch took longer than
   N minutes. Off by default.
 - New alert **Lead time** (per delivery flow, `leadTime` + `notify`): the newest chain of a row took longer than
