@@ -55,7 +55,7 @@
     <hpi.strictBundledArtifacts>true</hpi.strictBundledArtifacts>
     <!-- Third-party jars shipped inside the .hpi (strictBundledArtifacts requires the list). -->
     <hpi.bundledArtifacts>sqlite-jdbc</hpi.bundledArtifacts>
-    <sqlite-jdbc.version>3.49.1.0</sqlite-jdbc.version>
+    <sqlite-jdbc.version>3.54.1.0</sqlite-jdbc.version>
   </properties>
 
   <dependencyManagement>
