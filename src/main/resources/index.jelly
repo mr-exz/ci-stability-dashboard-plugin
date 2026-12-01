@@ -1,0 +1,4 @@
+<?jelly escape-by-default='true'?>
+<div>
+    Build and pull-request statistics (counts, durations, validation times) collected from Jenkins and Bitbucket.
+</div>

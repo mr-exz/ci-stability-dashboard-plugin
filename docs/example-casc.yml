@@ -1,0 +1,78 @@
+# CI Stability: a full example. Drop into a directory CASC_JENKINS_CONFIG reads (e.g. jcasc/ci-stability.yml),
+# or paste into the dashboard's "Import configuration (YAML)".
+#
+# The jobs: a folder of multibranch component builds (components/<name>-build), a plain Pipeline job that tests
+# a component's packages on a test environment (promote-component, started by the component's master build), and
+# a multibranch image build (image-build) whose master builds the merge the promote run made.
+unclassified:
+  ciStability:
+    connections:
+      - mattermost:
+          id: "acme-mattermost"
+          url: "${MATTERMOST_URL}"                          # the Mattermost server base URL
+          credentialsId: "ci-bot-mattermost"               # username/password: logs in, posts as that user
+          team: "acme"
+          channel: "ci-notifications"              # default and test channel
+    views:
+      - name: "Components"
+        jobs: 'components/(?<name>cp|cpc|ddb|ddb-model|kafka-gw|mpp-tdp-connectors|nfs-gw|s3-gw|table-gw|ui)-build'
+        lanes:                                             # first match wins
+          - name: "Main"
+            branches: "master"
+          - name: "Release"
+            branches: "release/.*|support/.*"
+          - name: "PR"
+            pullRequests: true
+          - name: "Dev"
+            branches: ".*"
+        alerts:
+          lanes: "main,release"
+          redStreak:
+            enabled: true
+            warning: 2
+            critical: 3
+          successRate:
+            enabled: true
+            warningPercent: 90
+            criticalPercent: 75
+            minRuns: 5
+          durationRegression:
+            enabled: true
+            statistic: "median"
+            warningPercent: 25
+            criticalPercent: 50
+            minRuns: 5
+          flakiness:
+            enabled: true
+            warning: 2
+            critical: 5
+        notify:
+          - connection: "acme-mattermost"
+            channel: "ci-notifications"
+      - name: "Image build"
+        jobs: "image-build"
+        alerts:
+          lanes: "main"
+        notify:
+          - connection: "acme-mattermost"
+      - name: "Image validation"
+        jobs: "promote-component"                          # plain Pipeline job: one lane, "all"
+        alerts:
+          lanes: "all"
+          flakiness:
+            enabled: false                                 # a plain job records no revisions
+        notify:
+          - connection: "acme-mattermost"
+    flows:                                                 # lead time across jobs
+      - name: "Component to image"
+        steps:
+          - name: "Merged & built"                         # the master build a merge starts
+            jobs: 'components/(?<name>cp|cpc|ddb|ddb-model|kafka-gw|mpp-tdp-connectors|nfs-gw|s3-gw|table-gw|ui)-build'
+            branches: "master"
+          - name: "Verified"                               # queued by the component build (build job:, SOURCE_URL)
+            jobs: "promote-component"
+            linkBy: "upstream,parameter"
+          - name: "Published"                              # the merged commit says "Stand: <promote run URL>"
+            jobs: "image-build"
+            branches: "master"
+            linkBy: "changelog"

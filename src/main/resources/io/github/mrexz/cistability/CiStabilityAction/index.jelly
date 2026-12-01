@@ -1,0 +1,88 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:l="/lib/layout" xmlns:st="jelly:stapler" xmlns:f="/lib/form">
+  <l:layout title="CI Stability" permission="${app.READ}">
+    <l:header>
+      <st:adjunct includes="io.jenkins.plugins.echarts"/>
+      <link rel="stylesheet" href="${resURL}/plugin/ci-stability-dashboard/css/dashboard.css" type="text/css"/>
+      <script src="${resURL}/plugin/ci-stability-dashboard/js/dashboard.js" type="text/javascript"/>
+    </l:header>
+    <l:main-panel>
+      <div class="jenkins-app-bar">
+        <div class="jenkins-app-bar__content">
+          <h1>CI Stability</h1>
+        </div>
+        <div class="jenkins-app-bar__controls">
+          <a class="jenkins-button" href="metrics" target="_blank" rel="noopener"
+             title="Everything shown here in the Prometheus text format, for a scrape job (authenticate with a user and API token). Only jobs you can read.">
+            Prometheus metrics
+          </a>
+          <j:if test="${it.admin}">
+            <a class="jenkins-button" href="${rootURL}/manage/configure#ci-stability-config"
+               title="Views, lanes, alert rules, notification connections and delivery flows (Manage Jenkins → System → CI Stability)">
+              Configure
+            </a>
+            <j:if test="${it.casc}">
+              <a class="jenkins-button" href="configExport"
+                 title="This plugin's configuration as Configuration as Code YAML (unclassified: ciStability:): keep it in code, or import it into another Jenkins">
+                Export configuration
+              </a>
+            </j:if>
+            <a class="jenkins-button" href="export"
+               title="Download the store as one SQLite file (consistent snapshot), e.g. to load it into a local development Jenkins with: make import DB=...">
+              Export database
+            </a>
+            <f:form method="post" action="rescan" name="rescan">
+              <button type="submit" class="jenkins-button" disabled="${it.rescanRunning ? 'disabled' : null}"
+                      title="Re-read every run Jenkins holds now for the tracked jobs and overwrite their stored rows. Rows of runs Jenkins already deleted are kept.">
+                Recalculate from Jenkins
+              </button>
+            </f:form>
+          </j:if>
+        </div>
+      </div>
+
+      <j:if test="${it.admin}">
+        <details class="cis-import">
+          <summary>Import an exported database</summary>
+          <p class="cis-muted">
+            Merges a file from <b>Export database</b> into this store: each imported run replaces the same run
+            (job and build number) here, runs that exist only here are kept. Nothing is deleted.
+          </p>
+          <f:form method="post" action="import" name="import" enctype="multipart/form-data">
+            <div class="cis-import__row">
+              <input type="file" name="file" accept=".db,application/vnd.sqlite3" required="required"/>
+              <button type="submit" class="jenkins-button">Import database</button>
+            </div>
+          </f:form>
+        </details>
+        <details class="cis-import" id="import-config">
+          <summary>Import configuration (YAML)</summary>
+          <p class="cis-muted">
+            Replaces this plugin's configuration (connections, views, flows) with a YAML file from
+            <b>Export configuration</b> or a Configuration as Code file: <code>unclassified: ciStability:</code>,
+            or just the <code>ciStability:</code> block. Saved as the System form would; nothing else in Jenkins
+            changes. If Jenkins applies a JCasC file with this block at startup, that file wins again then.
+          </p>
+          <j:if test="${!it.casc}">
+            <p class="cis-bad">
+              Needs the <b>Configuration as Code</b> plugin (configuration-as-code): install it from
+              Manage Jenkins → Plugins, then this form and <b>Export configuration</b> work.
+            </p>
+          </j:if>
+          <f:form method="post" action="configImport" name="configImport" enctype="multipart/form-data">
+            <div class="cis-import__row">
+              <input type="file" name="file" accept=".yml,.yaml,application/yaml,text/yaml"/>
+              <button type="submit" class="jenkins-button" disabled="${it.casc ? null : 'disabled'}">Import configuration</button>
+            </div>
+            <textarea name="yaml" rows="8" class="cis-import__yaml jenkins-input"
+                      placeholder="…or paste YAML here (used when no file is chosen)"/>
+          </f:form>
+        </details>
+      </j:if>
+
+      <div id="cis-root" data-stats-url="stats.json" data-root-url="${rootURL}">
+        <p class="cis-muted">Loading…</p>
+      </div>
+    </l:main-panel>
+  </l:layout>
+</j:jelly>

@@ -1,0 +1,222 @@
+# CI Stability Dashboard
+
+How stable and how fast is your CI, week over week? This Jenkins plugin records every run of the jobs you
+choose, with its Pipeline stages, into a local SQLite store, and turns them into:
+
+- a **dashboard** of success rate, durations and flakiness per job and branch lane, over days or weeks;
+- **delivery lead times** across jobs (*merged → verified → published*);
+- **chat alerts** when a job turns red, slow or flaky, and when it recovers;
+- **Prometheus metrics** for your own Grafana dashboards and alerting.
+
+The plugin keeps its own history, so trends outlive the build discarder: months of statistics without
+keeping months of builds.
+
+## Contents
+
+- [Features](#features)
+- [Requirements](#requirements)
+- [Getting started](#getting-started)
+- [Configuration](#configuration)
+- [Delivery flows](#delivery-flows)
+- [Alerts](#alerts)
+- [Prometheus](#prometheus)
+- [Store](#store)
+- [Permissions](#permissions)
+- [Development](#development)
+- [CI and releases](#ci-and-releases)
+- [Changelog and license](#changelog-and-license)
+
+## Features
+
+- **Overview** at `/ci-stability/` (*CI Stability* in the side panel):
+  - active alerts;
+  - per view, KPI tiles for the last 7 days against the 7 before;
+  - per lane, charts with exact values (or a table): runs, success rate, mean / median / p90 duration,
+    flaky revisions.
+- **Period**: *Days* (the last 30, UTC) or *Weeks* (the last 26, from Monday). One unit per chart, remembered
+  per browser and shared with the job pages.
+- **Job page** (click a row): per lane the run trend, per-stage trends, the branches, and a stage grid of
+  every stored run, runs Jenkins already deleted included, linking into Jenkins.
+- **Job types**: multibranch projects, whose branches and pull requests split into lanes (Main, Release, PR,
+  Dev by default), and plain jobs.
+- **JSON**: `stats.json` and `job.json?project=…` serve the same models.
+
+Durations count successful runs only (time to pass) and always show their `n`. `—` means no recorded history
+for that period; *italic / faded* means a partial period (runs discarded before they were recorded).
+
+## Requirements
+
+- Jenkins 2.580 or newer.
+- Pipeline jobs for stage data (through the Pipeline Stage View REST API); other jobs are recorded without
+  stages.
+- Optional: [Configuration as Code](https://plugins.jenkins.io/configuration-as-code/), for the YAML export
+  and import on the dashboard.
+- The store uses [sqlite-jdbc](https://github.com/xerial/sqlite-jdbc), bundled with the plugin, with native
+  libraries for Linux, macOS and Windows on x86-64 and ARM64.
+
+## Getting started
+
+1. Install the plugin from Manage Jenkins → Plugins, or upload the `.hpi` of a
+   [GitHub release](https://github.com/mr-exz/ci-stability-dashboard-plugin/releases) through Manage Jenkins →
+   Plugins → Advanced settings → Deploy plugin.
+2. In Manage Jenkins → System → **CI Stability**, add a **view**: a name and a regex of the jobs, for example
+   `components/(?<name>.+)-build`. The named group `name` becomes the row label.
+3. On the dashboard, press **Recalculate from Jenkins** to load the runs Jenkins still keeps. From then on,
+   every finished run is recorded when it completes.
+4. Optional: add a Mattermost **connection** and a `notify` target to the view for alerts, and **delivery
+   flows** for lead times.
+
+The same with Configuration as Code:
+
+```yaml
+unclassified:
+  ciStability:
+    views:
+      - name: "Components"
+        jobs: 'components/(?<name>.+)-build'
+```
+
+A complete example with connections, lanes, alert rules and a flow:
+[`docs/example-casc.yml`](docs/example-casc.yml).
+
+## Configuration
+
+Three interchangeable ways, all the same `unclassified: ciStability:` YAML:
+
+- **UI**: Manage Jenkins → System → CI Stability (the *Configure* button on the dashboard).
+- **Export / import on the dashboard** (administrators, needs configuration-as-code):
+  - *Export configuration* downloads `ci-stability.yml`;
+  - *Import configuration (YAML)* takes a file or pasted text (the full form or just `ciStability:`),
+    replaces this plugin's configuration and saves it.
+
+  Nothing else in Jenkins is touched: a document with other settings is refused, and a broken one leaves the
+  old configuration in place.
+- **JCasC**: put the file among the instance's `CASC_JENKINS_CONFIG` files. It is applied at every startup, so
+  it then wins over UI edits and imports.
+
+What you configure:
+
+- **Connections**: chat services, referred to by id. Mattermost for now; other services can be added as
+  further `Notifier` implementations. A connection uses a Jenkins credential:
+  - *Username with password*: logs in through the Mattermost API and posts as that user;
+  - *Secret text* holding a token: a bot or personal access token;
+  - *Secret text* holding a URL: an incoming webhook.
+
+  Vault-backed credentials work like any other. **Send test message** checks the setup.
+- **Views**: one block on the dashboard each.
+  - `jobs`: regex on the full name of multibranch projects or plain jobs; `(?<name>…)` gives the row label.
+  - `lanes`: how branch runs split, first match wins. Default: Main `master|main`, Release
+    `release/.*|releases/.*|support/.*`, PR, and Dev for the rest. A plain job has one lane, `all`.
+  - `alerts`: which lanes are watched, and the four [rules](#alerts).
+  - `notify`: connection id and channel per target.
+- **Delivery flows**: see below.
+
+## Delivery flows
+
+Lead time across jobs, for example *merged on main → verified on a test environment → image published*.
+
+A flow is a list of ordered steps, each with:
+
+- `jobs`: a regex;
+- `branches`: for multibranch jobs (default `master|main`);
+- `linkBy`: how a run of this step is tied to a run of the previous step, from what any Jenkins records:
+  - `upstream`: started by it (`build job:`, *Build other projects*, parameterized trigger);
+  - `parameter`: a string parameter holds its URL (e.g. `SOURCE_URL`);
+  - `changelog`: a commit message in the run's changes mentions its URL (e.g. a bot that merges after a test
+    run).
+
+A chain starts at a first-step run. The lead time to a step runs from that run's start to the step's first
+successful end; per step it splits into *wait* (queue, approvals) and *run*. A chain is delivered, failed at a
+step, in progress, or stopped (nothing went on for a day). Chains are counted from the first one that ever got
+linked, so history from before the later jobs existed is not reported as stopped.
+
+## Alerts
+
+Four rules per view, each with `enabled` and warning / critical thresholds:
+
+| Rule | Measures |
+|---|---|
+| Red streak | failed runs in a row on a branch |
+| Success rate | passed runs over 7 days, with a minimum number of runs |
+| Duration regression | median or p90 of successful runs, last 7 days against the 7 before |
+| Flakiness | runs in 7 days that passed on a revision that had failed |
+
+Alerts are evaluated after every recorded run (debounced) and hourly. A message goes out only when an alert
+changes state (OK → WARNING → CRITICAL, and RECOVERED), never again while it holds. The first evaluation on a
+store records the states silently, so installing or importing does not flood the channel. Turning a rule off
+clears its alerts silently.
+
+## Prometheus
+
+`/ci-stability/metrics` (the *Prometheus metrics* button). Scrape it with a user and an API token; it includes
+only the jobs that user can read.
+
+| Metric | Meaning |
+|---|---|
+| `ci_stability_runs_total` | recorded runs (counter) |
+| `ci_stability_success_ratio` | success ratio, last 7 days |
+| `ci_stability_duration_seconds{quantile}` | run duration, last 7 days |
+| `ci_stability_flaky_revisions` | flaky revisions, last 7 days |
+| `ci_stability_last_run_success` | 1 when the last run passed |
+| `ci_stability_stage_duration_seconds{stage,quantile}` | stage duration |
+| `ci_stability_stage_failures` | stage failures |
+| `ci_stability_alert` | active alerts |
+| `ci_stability_flow_lead_time_seconds{flow,step,quantile}` | delivery lead time |
+| `ci_stability_flow_chains{status}` | chains per status |
+
+Labels: `view`, `row`, `lane`, and `flow`, `step`, `stage`, `rule`, `level` where they apply.
+
+```yaml
+scrape_configs:
+  - job_name: jenkins-ci-stability
+    metrics_path: /ci-stability/metrics
+    scheme: https
+    basic_auth:
+      username: prometheus
+      password: <API token>
+    static_configs:
+      - targets: [jenkins.example.com]
+```
+
+## Store
+
+`$JENKINS_HOME/ci-stability/stats.db` holds runs, stages, links between runs, and alert state. sqlite-jdbc
+unpacks its native library into `$JENKINS_HOME/ci-stability/native`.
+
+- **Recalculate from Jenkins** re-reads every run Jenkins still keeps for the tracked jobs; stored runs that
+  Jenkins already deleted are kept.
+- **Export database** downloads a consistent snapshot. **Import an exported database** merges one in: each
+  imported run replaces the same run here, and nothing is deleted. Use it to move the history to another
+  instance or to a local development Jenkins (`make import DB=…`).
+
+## Permissions
+
+| Permission | Allows |
+|---|---|
+| Overall/Read | the dashboard, job pages, JSON and metrics, showing only the jobs the user can read |
+| Overall/Administer | configuring, exporting and importing the configuration and the database, recalculating |
+
+## Development
+
+Everything runs in Docker, with no local Java or Maven needed:
+
+```sh
+make build    # format, compile, test, SpotBugs -> target/ci-stability-dashboard.hpi
+make run      # local Jenkins: http://localhost:8080/jenkins/ci-stability/
+make help     # all targets
+```
+
+## CI and releases
+
+- **CI** (GitHub Actions, `ci.yml`): build, tests and SpotBugs on every push and pull request; the `.hpi` is
+  attached to the run. The Jenkins security scan runs alongside.
+- **GitHub release** (`release.yml`): push a tag `v<version>` (`git tag v1.0.0 && git push origin v1.0.0`).
+  It builds that version and creates a release with the `.hpi` and the notes from that version's section of
+  [`CHANGELOG.md`](CHANGELOG.md).
+- **Jenkins update center**, after hosting in the `jenkinsci` organization: `cd.yaml` releases when a pull
+  request labelled for release is merged. Versions are `<commit count>.v<commit hash>`; local builds are
+  `999999-SNAPSHOT`.
+
+## Changelog and license
+
+Changes: [`CHANGELOG.md`](CHANGELOG.md). Licensed under the [MIT License](LICENSE).

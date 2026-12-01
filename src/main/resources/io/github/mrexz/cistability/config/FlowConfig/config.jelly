@@ -1,0 +1,9 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
+  <f:entry title="Name" field="name">
+    <f:textbox placeholder="Component to image"/>
+  </f:entry>
+  <f:entry title="Steps" description="In order. A chain starts at a run of the first step and follows the run links to the next steps.">
+    <f:repeatableProperty field="steps" add="Add step" header="Step"/>
+  </f:entry>
+</j:jelly>

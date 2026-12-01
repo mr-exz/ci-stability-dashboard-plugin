@@ -1,0 +1,10 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
+  <f:entry title="Lanes" field="lanes" description="Comma-separated lane keys the rules watch (lane names in lower case: main, release, pr, dev; all for a plain job).">
+    <f:textbox default="main,release,all"/>
+  </f:entry>
+  <f:entry title="Red streak"><f:property field="redStreak"/></f:entry>
+  <f:entry title="Success rate"><f:property field="successRate"/></f:entry>
+  <f:entry title="Duration regression"><f:property field="durationRegression"/></f:entry>
+  <f:entry title="Flakiness"><f:property field="flakiness"/></f:entry>
+</j:jelly>

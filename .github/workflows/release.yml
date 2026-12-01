@@ -1,0 +1,36 @@
+# Until the plugin is in the Jenkins update center: push a tag v<version> (e.g. v1.0.0) to build, test and
+# publish a GitHub release with the .hpi (Manage Jenkins -> Plugins -> Advanced settings -> Deploy plugin).
+# The plugin version is the tag without the "v"; the notes are that version's section of CHANGELOG.md.
+name: Release (GitHub)
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+      - name: Build, test, SpotBugs
+        run: mvn -B -ntp -Dchangelist="${GITHUB_REF_NAME#v}" verify
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          # the "## <version>" section of CHANGELOG.md, up to the next "## "
+          awk -v v="## ${version}" '$0==v {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
+          [ -s notes.md ] || { echo "CHANGELOG.md has no '## ${version}' section"; exit 1; }
+          gh release create "$GITHUB_REF_NAME" target/ci-stability-dashboard.hpi \
+            --title "${version}" --notes-file notes.md

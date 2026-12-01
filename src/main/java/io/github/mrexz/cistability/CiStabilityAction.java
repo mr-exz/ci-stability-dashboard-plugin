@@ -1,0 +1,461 @@
+package io.github.mrexz.cistability;
+
+import edu.umd.cs.findbugs.annotations.CheckForNull;
+import edu.umd.cs.findbugs.annotations.NonNull;
+import hudson.Extension;
+import hudson.ExtensionList;
+import hudson.model.Job;
+import hudson.model.RootAction;
+import hudson.model.Run;
+import hudson.security.ACL;
+import hudson.security.ACLContext;
+import jakarta.servlet.ServletException;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.sql.SQLException;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Future;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+import jenkins.model.Jenkins;
+import jenkins.util.Timer;
+import net.sf.json.JSONArray;
+import net.sf.json.JSONNull;
+import net.sf.json.JSONObject;
+import org.kohsuke.stapler.HttpResponse;
+import org.kohsuke.stapler.HttpResponses;
+import org.kohsuke.stapler.StaplerRequest2;
+import org.kohsuke.stapler.StaplerResponse2;
+import org.kohsuke.stapler.interceptor.RequirePOST;
+import org.kohsuke.stapler.verb.GET;
+
+/**
+ * The dashboard: {@code /ci-stability/} (page), {@code /ci-stability/stats.json} (its model) and
+ * {@code POST /ci-stability/rescan} (recalculate from the runs Jenkins holds now).
+ *
+ * <p>Reading needs Overall/Read; recalculating needs Administer. Requests only read the store.
+ */
+@Extension
+public class CiStabilityAction implements RootAction {
+
+    private static final Logger LOGGER = Logger.getLogger(CiStabilityAction.class.getName());
+
+    // --- recalculation state (one at a time) ---
+    private volatile boolean rescanRunning;
+    private volatile long rescanStartedMs;
+    private volatile long rescanFinishedMs;
+    private volatile int rescanJobs;
+    private volatile int rescanRuns;
+
+    @CheckForNull
+    private volatile String rescanError;
+
+    @CheckForNull
+    private Future<?> rescanFuture;
+
+    // --- last import (shown on the page) ---
+    @CheckForNull
+    private String importMessage;
+
+    private boolean importError;
+    private long importMs;
+
+    @NonNull
+    public static CiStabilityAction get() {
+        return ExtensionList.lookupSingleton(CiStabilityAction.class);
+    }
+
+    @Override
+    @CheckForNull
+    public String getIconFileName() {
+        return Jenkins.get().hasPermission(Jenkins.READ) ? "symbol-stats-chart-outline plugin-ionicons-api" : null;
+    }
+
+    @Override
+    @NonNull
+    public String getDisplayName() {
+        return "CI Stability";
+    }
+
+    @Override
+    @NonNull
+    public String getUrlName() {
+        return "ci-stability";
+    }
+
+    /** For index.jelly. */
+    public boolean isAdmin() {
+        return Jenkins.get().hasPermission(Jenkins.ADMINISTER);
+    }
+
+    /** For index.jelly. */
+    public boolean isRescanRunning() {
+        return rescanRunning;
+    }
+
+    /** {@code /ci-stability/stats.json}; every other unknown sub-path is 404. */
+    public void doDynamic(StaplerRequest2 req, StaplerResponse2 rsp) throws IOException, SQLException {
+        String path = req.getRestOfPath();
+        JSONObject out;
+        if ("/stats.json".equals(path)) {
+            Jenkins.get().checkPermission(Jenkins.READ);
+            out = model(System.currentTimeMillis(), DashboardModel.Schedule.of(req.getParameter("schedule")));
+        } else if ("/metrics".equals(path)) {
+            Jenkins.get().checkPermission(Jenkins.READ);
+            rsp.setContentType(PrometheusExporter.CONTENT_TYPE);
+            rsp.setHeader("Cache-Control", "no-store");
+            rsp.getWriter().write(metrics(System.currentTimeMillis()));
+            return;
+        } else if ("/job.json".equals(path)) {
+            Jenkins.get().checkPermission(Jenkins.READ);
+            String project = req.getParameter("project");
+            out = project == null || !visible(project)
+                    ? null
+                    : jobModel(
+                            project,
+                            System.currentTimeMillis(),
+                            DashboardModel.Schedule.of(req.getParameter("schedule")));
+            if (out == null) {
+                rsp.sendError(404, "no such tracked job");
+                return;
+            }
+        } else {
+            rsp.sendError(404);
+            return;
+        }
+        rsp.setContentType("application/json;charset=UTF-8");
+        rsp.setHeader("Cache-Control", "no-store");
+        rsp.getWriter().write(out.toString());
+    }
+
+    /**
+     * Whether the current user may see the stored runs of {@code project}: they can read the Jenkins job, or —
+     * for a job that no longer exists — they are an administrator. Keeps job names out of sight of users the
+     * job is hidden from.
+     */
+    static boolean visible(@NonNull String project) {
+        Jenkins j = Jenkins.get();
+        // getItemByFullName returns null when the job is missing or not readable by the current user
+        return j.getItemByFullName(project) != null || j.hasPermission(Jenkins.ADMINISTER);
+    }
+
+    @CheckForNull
+    JSONObject jobModel(@NonNull String project, long nowMs, @NonNull DashboardModel.Schedule schedule)
+            throws SQLException {
+        StatsStore store = StatsStore.get();
+        return JobModel.compute(
+                project, store.runsOf(project), store.stagesOf(project), Section.configured(), nowMs, schedule);
+    }
+
+    /** The Prometheus exposition, over the runs (and alerts) the current user may see. */
+    @NonNull
+    String metrics(long nowMs) throws SQLException {
+        StatsStore store = StatsStore.get();
+        Map<String, Boolean> seen = new HashMap<>();
+        List<StatsStore.RunRow> runs = new ArrayList<>();
+        for (StatsStore.RunRow r : store.allRuns()) {
+            if (seen.computeIfAbsent(r.project(), CiStabilityAction::visible)) {
+                runs.add(r);
+            }
+        }
+        List<StatsStore.AlertState> alerts = new ArrayList<>();
+        for (StatsStore.AlertState a : store.alerts().values()) {
+            if (seen.computeIfAbsent(a.project(), CiStabilityAction::visible)) {
+                alerts.add(a);
+            }
+        }
+        CiStabilityConfiguration cfg = CiStabilityConfiguration.get();
+        return PrometheusExporter.render(
+                runs, store.allStages(), store.allLinks(), alerts, cfg.sections(), cfg.flows(), nowMs);
+    }
+
+    @NonNull
+    JSONObject model(long nowMs, @NonNull DashboardModel.Schedule schedule) throws SQLException {
+        StatsStore store = StatsStore.get();
+        Map<String, Boolean> seen = new HashMap<>();
+        List<StatsStore.RunRow> runs = new ArrayList<>();
+        for (StatsStore.RunRow r : store.allRuns()) {
+            if (seen.computeIfAbsent(r.project(), CiStabilityAction::visible)) {
+                runs.add(r);
+            }
+        }
+        JSONObject model = DashboardModel.compute(runs, Section.configured(), nowMs, schedule);
+        model.put("stored_runs", runs.size()); // the runs this user may see, not the whole store
+        model.put("rescan", rescanStatus());
+        model.put("import", importStatus());
+        JSONArray alerts = new JSONArray();
+        for (StatsStore.AlertState a : store.alerts().values()) {
+            if (!seen.computeIfAbsent(a.project(), CiStabilityAction::visible)) {
+                continue;
+            }
+            JSONObject o = new JSONObject();
+            o.put("level", a.level());
+            o.put("rule", AlertEngine.ruleTitle(a.rule()));
+            o.put("view", a.view());
+            o.put("row", a.row());
+            o.put("lane", a.laneName());
+            o.put("project", a.project());
+            o.put("value", a.value());
+            o.put("detail", a.detail());
+            o.put("since_ms", a.sinceMs());
+            alerts.add(o);
+        }
+        model.put("alerts", alerts);
+        // delivery flows over the runs this user may see: a chain through a hidden job stops there
+        model.put(
+                "flows",
+                FlowModel.compute(
+                        runs, store.allLinks(), CiStabilityConfiguration.get().flows(), nowMs, schedule));
+        return model;
+    }
+
+    @NonNull
+    JSONObject rescanStatus() {
+        JSONObject o = new JSONObject();
+        o.put("running", rescanRunning);
+        o.put("started_ms", rescanStartedMs == 0 ? JSONNull.getInstance() : (Object) rescanStartedMs);
+        o.put("finished_ms", rescanFinishedMs == 0 ? JSONNull.getInstance() : (Object) rescanFinishedMs);
+        o.put("jobs", rescanJobs);
+        o.put("runs", rescanRuns);
+        String err = rescanError;
+        o.put("error", err == null ? JSONNull.getInstance() : err);
+        return o;
+    }
+
+    /**
+     * The "Export database" button: a consistent snapshot of the store as a SQLite file, to load into a local
+     * development Jenkins ({@code make import DB=...}).
+     */
+    @GET
+    public void doExport(StaplerRequest2 req, StaplerResponse2 rsp) throws IOException, SQLException {
+        Jenkins.get().checkPermission(Jenkins.ADMINISTER);
+        StatsStore store = StatsStore.get();
+        File dir = store.getDbFile().getParentFile();
+        Files.createDirectories(dir.toPath());
+        // in the store directory, not /tmp: same disk, and VACUUM INTO accepts an existing empty file
+        Path tmp = Files.createTempFile(dir.toPath(), "export-", ".db");
+        try {
+            store.snapshot(tmp.toFile());
+            String name =
+                    "ci-stability-" + LocalDate.now(ZoneOffset.UTC).format(DateTimeFormatter.BASIC_ISO_DATE) + ".db";
+            rsp.setContentType("application/vnd.sqlite3");
+            rsp.setHeader("Content-Disposition", "attachment; filename=\"" + name + "\"");
+            rsp.setHeader("Cache-Control", "no-store");
+            rsp.setContentLengthLong(Files.size(tmp));
+            try (OutputStream out = rsp.getOutputStream()) {
+                Files.copy(tmp, out);
+            }
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
+    }
+
+    /**
+     * The "Import database" form: merge an exported store (multipart field {@code file}) into this one; see
+     * {@link StatsStore#importFrom}. The outcome is shown on the page.
+     */
+    @RequirePOST
+    public HttpResponse doImport(StaplerRequest2 req) throws IOException, ServletException {
+        Jenkins.get().checkPermission(Jenkins.ADMINISTER);
+        var item = req.getFileItem2("file");
+        if (item == null || item.getSize() == 0) {
+            setImportStatus("Import failed: no file was uploaded.", true);
+            return HttpResponses.redirectToDot();
+        }
+        StatsStore store = StatsStore.get();
+        Path dir = store.getDbFile().getParentFile().toPath();
+        Files.createDirectories(dir);
+        Path tmp = Files.createTempFile(dir, "import-", ".db");
+        try {
+            try (InputStream in = item.getInputStream()) {
+                Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
+            }
+            int n = store.importFrom(tmp.toFile());
+            setImportStatus("Imported " + n + " runs from " + item.getName() + ".", false);
+            AlertService.get().evaluateSoon();
+            LOGGER.log(Level.INFO, "CI stability: imported {0} runs from {1}", new Object[] {n, item.getName()});
+        } catch (SQLException e) {
+            setImportStatus("Import of " + item.getName() + " failed: " + e.getMessage(), true);
+            LOGGER.log(Level.WARNING, "CI stability: import failed", e);
+        } finally {
+            Files.deleteIfExists(tmp);
+            item.delete();
+        }
+        return HttpResponses.redirectToDot();
+    }
+
+    /** Whether the configuration-as-code plugin is active: the YAML export/import buttons need it. */
+    public boolean isCasc() {
+        var p = Jenkins.get().getPlugin("configuration-as-code");
+        return p != null && p.getWrapper().isActive();
+    }
+
+    /** "Export configuration": this plugin's configuration as JCasC YAML ({@code unclassified: ciStability:}). */
+    @GET
+    public void doConfigExport(StaplerRequest2 req, StaplerResponse2 rsp) throws Exception {
+        Jenkins.get().checkPermission(Jenkins.ADMINISTER);
+        if (!isCasc()) {
+            rsp.sendError(404, "The configuration-as-code plugin is not installed.");
+            return;
+        }
+        byte[] body = CascYaml.export().getBytes(StandardCharsets.UTF_8);
+        rsp.setContentType("application/yaml; charset=utf-8");
+        rsp.setHeader("Content-Disposition", "attachment; filename=\"ci-stability.yml\"");
+        rsp.setHeader("Cache-Control", "no-store");
+        rsp.setContentLengthLong(body.length);
+        try (OutputStream out = rsp.getOutputStream()) {
+            out.write(body);
+        }
+    }
+
+    /**
+     * "Import configuration": a YAML file (multipart {@code file}) or pasted text ({@code yaml}) replaces this
+     * plugin's configuration, saved as the System form would.
+     */
+    @RequirePOST
+    public HttpResponse doConfigImport(StaplerRequest2 req) throws IOException, ServletException {
+        Jenkins.get().checkPermission(Jenkins.ADMINISTER);
+        if (!isCasc()) {
+            setImportStatus("Configuration import needs the configuration-as-code plugin.", true);
+            return HttpResponses.redirectToDot();
+        }
+        String yaml = null;
+        String from = "the pasted text";
+        var item = req.getFileItem2("file");
+        if (item != null && item.getSize() > 0) {
+            try (InputStream in = item.getInputStream()) {
+                yaml = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            }
+            from = item.getName();
+            item.delete();
+        } else {
+            String text = req.getParameter("yaml");
+            if (text != null && !text.isBlank()) {
+                yaml = text;
+            }
+        }
+        if (yaml == null) {
+            setImportStatus("Configuration import failed: no file and no text.", true);
+            return HttpResponses.redirectToDot();
+        }
+        try {
+            CascYaml.apply(yaml);
+            CiStabilityConfiguration c = CiStabilityConfiguration.get();
+            setImportStatus(
+                    "Configuration imported from " + from + ": " + c.getViews().size() + " views, "
+                            + c.getFlows().size() + " flows, "
+                            + c.getConnections().size() + " connections.",
+                    false);
+            AlertService.get().evaluateSoon();
+            LOGGER.log(Level.INFO, "CI stability: configuration imported from {0}", from);
+        } catch (Exception e) {
+            setImportStatus("Configuration import from " + from + " failed (nothing changed): " + e.getMessage(), true);
+            LOGGER.log(Level.WARNING, "CI stability: configuration import failed", e);
+        }
+        return HttpResponses.redirectToDot();
+    }
+
+    private synchronized void setImportStatus(@NonNull String message, boolean error) {
+        importMessage = message;
+        importError = error;
+        importMs = System.currentTimeMillis();
+    }
+
+    @NonNull
+    synchronized JSONObject importStatus() {
+        JSONObject o = new JSONObject();
+        o.put("message", importMessage == null ? JSONNull.getInstance() : importMessage);
+        o.put("error", importError);
+        o.put("at_ms", importMs == 0 ? JSONNull.getInstance() : (Object) importMs);
+        return o;
+    }
+
+    /** The "Recalculate" button. */
+    @RequirePOST
+    public HttpResponse doRescan() {
+        Jenkins.get().checkPermission(Jenkins.ADMINISTER);
+        startRescan();
+        return HttpResponses.redirectToDot();
+    }
+
+    /**
+     * Re-read every finished run Jenkins holds now of every tracked job and write it to the store, replacing
+     * the stored row of the same run. Rows of runs Jenkins already discarded are kept. Returns false when a
+     * recalculation is already running.
+     */
+    synchronized boolean startRescan() {
+        if (rescanRunning) {
+            return false;
+        }
+        rescanRunning = true;
+        rescanStartedMs = System.currentTimeMillis();
+        rescanFinishedMs = 0;
+        rescanJobs = 0;
+        rescanRuns = 0;
+        rescanError = null;
+        rescanFuture = Timer.get().submit(this::rescan);
+        return true;
+    }
+
+    /** Tests: wait for the running recalculation. */
+    void awaitRescan() throws Exception {
+        Future<?> f;
+        synchronized (this) {
+            f = rescanFuture;
+        }
+        if (f != null) {
+            f.get();
+        }
+    }
+
+    private void rescan() {
+        LOGGER.info("CI stability: recalculation started");
+        int jobs = 0;
+        int runs = 0;
+        try (ACLContext ctx = ACL.as2(ACL.SYSTEM2)) {
+            StatsStore store = StatsStore.get();
+            for (Job<?, ?> job : Jenkins.get().allItems(Job.class)) {
+                if (!RunExtractor.tracked(job, CiStabilityConfiguration.get()::tracks)) {
+                    continue;
+                }
+                List<StatsStore.Recorded> rows = new ArrayList<>();
+                for (Run<?, ?> run : job.getBuilds()) {
+                    try {
+                        StatsStore.Recorded rec = RunExtractor.extract(run, CiStabilityConfiguration.get()::tracks);
+                        if (rec != null) {
+                            rows.add(rec);
+                        }
+                    } catch (RuntimeException e) { // one unreadable run must not stop the recalculation
+                        LOGGER.log(Level.FINE, "CI stability: skipping " + run.getExternalizableId(), e);
+                    }
+                }
+                store.record(rows);
+                jobs++;
+                runs += rows.size();
+                // progress for the page; only this thread writes them
+                rescanJobs = jobs;
+                rescanRuns = runs;
+            }
+            LOGGER.log(Level.INFO, "CI stability: recalculation done, {0} jobs, {1} runs", new Object[] {jobs, runs});
+        } catch (SQLException | RuntimeException e) {
+            rescanError = e.toString();
+            LOGGER.log(Level.WARNING, "CI stability: recalculation failed", e);
+        } finally {
+            rescanFinishedMs = System.currentTimeMillis();
+            AlertService.get().evaluateSoon();
+            rescanRunning = false;
+        }
+    }
+}

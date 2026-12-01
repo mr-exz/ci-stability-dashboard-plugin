@@ -1,0 +1,247 @@
+package io.github.mrexz.cistability;
+
+import edu.umd.cs.findbugs.annotations.CheckForNull;
+import edu.umd.cs.findbugs.annotations.NonNull;
+import hudson.Extension;
+import hudson.ExtensionList;
+import hudson.model.Descriptor;
+import io.github.mrexz.cistability.config.FlowConfig;
+import io.github.mrexz.cistability.config.FlowStepConfig;
+import io.github.mrexz.cistability.config.LaneConfig;
+import io.github.mrexz.cistability.config.ViewConfig;
+import io.github.mrexz.cistability.notify.Notifier;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
+import jenkins.model.GlobalConfiguration;
+import net.sf.json.JSONObject;
+import org.jenkinsci.Symbol;
+import org.kohsuke.stapler.DataBoundSetter;
+import org.kohsuke.stapler.StaplerRequest2;
+
+/**
+ * Global configuration (Manage Jenkins → System, or JCasC {@code unclassified: ciStability:}): the chat
+ * connections, and the views — which jobs, how their runs split into lanes, which alert rules with which
+ * thresholds, and where each view's alerts go. See {@code docs/example-casc.yml} for a full example.
+ */
+@Extension
+@Symbol("ciStability")
+public class CiStabilityConfiguration extends GlobalConfiguration {
+
+    private static final Logger LOGGER = Logger.getLogger(CiStabilityConfiguration.class.getName());
+
+    private List<Notifier> connections = new ArrayList<>();
+    private List<ViewConfig> views = new ArrayList<>();
+    private List<FlowConfig> flows = new ArrayList<>();
+
+    /** The views as the runtime model; rebuilt on change. */
+    @CheckForNull
+    private transient volatile List<Section> sections;
+
+    @CheckForNull
+    private transient volatile List<Flow> flowModels;
+
+    public CiStabilityConfiguration() {
+        load();
+    }
+
+    @NonNull
+    public static CiStabilityConfiguration get() {
+        return ExtensionList.lookupSingleton(CiStabilityConfiguration.class);
+    }
+
+    protected Object readResolve() {
+        if (connections == null) {
+            connections = new ArrayList<>();
+        }
+        if (views == null) {
+            views = new ArrayList<>();
+        }
+        if (flows == null) {
+            flows = new ArrayList<>();
+        }
+        return this;
+    }
+
+    @Override
+    public boolean configure(StaplerRequest2 req, JSONObject json) throws Descriptor.FormException {
+        // a form without connections or views has no such key: binding alone would keep the old lists
+        connections = new ArrayList<>();
+        views = new ArrayList<>();
+        flows = new ArrayList<>();
+        req.bindJSON(this, json);
+        changed();
+        return true;
+    }
+
+    private void changed() {
+        sections = null;
+        flowModels = null;
+        save();
+    }
+
+    @NonNull
+    public List<Notifier> getConnections() {
+        return connections;
+    }
+
+    @DataBoundSetter
+    public void setConnections(List<Notifier> connections) {
+        this.connections = connections == null ? new ArrayList<>() : new ArrayList<>(connections);
+        changed();
+    }
+
+    @CheckForNull
+    public Notifier connection(@NonNull String id) {
+        for (Notifier n : connections) {
+            if (id.equals(n.getId())) {
+                return n;
+            }
+        }
+        return null;
+    }
+
+    @NonNull
+    public List<ViewConfig> getViews() {
+        return views;
+    }
+
+    @DataBoundSetter
+    public void setViews(List<ViewConfig> views) {
+        this.views = views == null ? new ArrayList<>() : new ArrayList<>(views);
+        changed();
+    }
+
+    @NonNull
+    public List<FlowConfig> getFlows() {
+        return flows;
+    }
+
+    @DataBoundSetter
+    public void setFlows(List<FlowConfig> flows) {
+        this.flows = flows == null ? new ArrayList<>() : new ArrayList<>(flows);
+        changed();
+    }
+
+    /** Whether runs of this project are recorded: a view or a delivery flow step takes it. */
+    public boolean tracks(@NonNull String project) {
+        return Section.of(sections(), project) != null || flows().stream().anyMatch(f -> f.tracks(project));
+    }
+
+    /** The configured flows as the runtime model. A flow with a broken regex is skipped (and logged). */
+    @NonNull
+    public List<Flow> flows() {
+        List<Flow> f = flowModels;
+        if (f == null) {
+            f = buildFlows(flows);
+            flowModels = f;
+        }
+        return f;
+    }
+
+    @NonNull
+    static List<Flow> buildFlows(@NonNull List<FlowConfig> flows) {
+        List<Flow> out = new ArrayList<>();
+        Set<String> ids = new HashSet<>();
+        for (FlowConfig fc : flows) {
+            if (fc.getName() == null) {
+                continue;
+            }
+            try {
+                List<Flow.Step> steps = new ArrayList<>();
+                for (FlowStepConfig sc : fc.getSteps()) {
+                    if (sc.getJobs() == null) {
+                        continue;
+                    }
+                    steps.add(new Flow.Step(
+                            sc.getName() == null ? sc.getJobs() : sc.getName(),
+                            Pattern.compile(sc.getJobs()),
+                            sc.getBranches() == null ? null : Pattern.compile(sc.getBranches()),
+                            sc.linkKinds()));
+                }
+                if (steps.size() < 2) {
+                    LOGGER.log(Level.WARNING, "CI stability: flow ''{0}'' needs two steps or more", fc.getName());
+                    continue;
+                }
+                String id = slug(fc.getName());
+                while (!ids.add(id)) {
+                    id = id + "-2";
+                }
+                out.add(new Flow(id, fc.getName(), steps));
+            } catch (PatternSyntaxException e) {
+                LOGGER.log(Level.WARNING, "CI stability: flow ''{0}'' skipped, bad regex: {1}", new Object[] {
+                    fc.getName(), e.getMessage()
+                });
+            }
+        }
+        return out;
+    }
+
+    /** The configured views as the runtime model. A view with a broken regex is skipped (and logged). */
+    @NonNull
+    public List<Section> sections() {
+        List<Section> s = sections;
+        if (s == null) {
+            s = build(views);
+            sections = s;
+        }
+        return s;
+    }
+
+    @NonNull
+    static List<Section> build(@NonNull List<ViewConfig> views) {
+        List<Section> out = new ArrayList<>();
+        Set<String> ids = new HashSet<>();
+        for (ViewConfig v : views) {
+            if (v.getName() == null || v.getJobs() == null) {
+                continue;
+            }
+            try {
+                List<Section.Lane> lanes = new ArrayList<>();
+                for (LaneConfig l : v.getLanes()) {
+                    if (l.getName() == null) {
+                        continue;
+                    }
+                    lanes.add(new Section.Lane(
+                            slug(l.getName()),
+                            l.getName(),
+                            l.isPullRequests() || l.getBranches() == null ? null : Pattern.compile(l.getBranches()),
+                            l.isPullRequests()));
+                }
+                String id = slug(v.getName());
+                while (!ids.add(id)) {
+                    id = id + "-2"; // two views with the same name: keep both
+                }
+                out.add(new Section(
+                        id,
+                        v.getName(),
+                        Pattern.compile(v.getJobs()),
+                        lanes.isEmpty() ? Section.DEFAULT_LANES : lanes,
+                        AlertEngine.Settings.of(v.getAlerts()),
+                        v.getNotify()));
+            } catch (PatternSyntaxException e) {
+                LOGGER.log(Level.WARNING, "CI stability: view ''{0}'' skipped, bad regex: {1}", new Object[] {
+                    v.getName(), e.getMessage()
+                });
+            }
+        }
+        return out;
+    }
+
+    static String slug(@NonNull String name) {
+        String s = name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
+        return s.isEmpty() ? "view" : s;
+    }
+
+    @NonNull
+    @Override
+    public String getDisplayName() {
+        return "CI Stability";
+    }
+}

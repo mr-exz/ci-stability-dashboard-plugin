@@ -1,0 +1,247 @@
+/* CI Stability dashboard. Colors come from Jenkins theme variables, so the dark theme works. */
+
+.cis-muted {
+  color: var(--text-color-secondary, #666);
+}
+.cis-status {
+  margin-bottom: 0.25rem;
+}
+.cis-legend {
+  font-size: 0.85rem;
+  margin-top: 0;
+}
+.cis-note {
+  font-size: 0.85rem;
+}
+
+.jenkins-app-bar__controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+.jenkins-app-bar__controls form {
+  margin: 0;
+}
+.cis-import {
+  margin: 0.5rem 0 1rem;
+}
+.cis-import summary {
+  cursor: pointer;
+  color: var(--text-color-secondary, #666);
+}
+.cis-import__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.cis-section {
+  margin: 1.5rem 0 2.5rem;
+}
+.cis-section__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+.cis-section__head h2 {
+  margin: 0;
+}
+
+.cis-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+.cis-kpi {
+  border: 1px solid var(--card-border-color, var(--light-grey, #ddd));
+  border-radius: 0.6rem;
+  padding: 0.6rem 0.8rem;
+  background: var(--card-background, transparent);
+}
+.cis-kpi__label {
+  font-size: 0.8rem;
+  color: var(--text-color-secondary, #666);
+}
+.cis-kpi__value {
+  font-size: 1.5rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.cis-kpi__delta,
+.cis-kpi__note {
+  font-size: 0.78rem;
+  color: var(--text-color-secondary, #666);
+}
+
+.cis-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-bottom: 0.5rem;
+}
+.cis-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+.cis-tab--active {
+  background: var(--item-background--active, var(--light-grey, #e5e5e5));
+  font-weight: 600;
+}
+
+.cis-chart {
+  width: 100%;
+  height: 280px;
+  margin-bottom: 0.75rem;
+}
+
+/* Charts view: one small chart per row */
+.cis-multiples {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr));
+  gap: 0.75rem;
+}
+.cis-mini {
+  border: 1px solid var(--card-border-color, var(--light-grey, #ddd));
+  border-radius: 0.6rem;
+  padding: 0.5rem 0.6rem 0.25rem;
+}
+.cis-mini--total {
+  border-width: 2px;
+}
+.cis-mini__title {
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+.cis-mini__chart {
+  width: 100%;
+  height: 210px;
+}
+
+.cis-table-wrap {
+  overflow-x: auto;
+  max-width: 100%;
+}
+.cis-table td.cis-cell {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cis-table th {
+  white-space: nowrap;
+}
+.cis-table th.cis-day {
+  color: var(--text-color);
+}
+.cis-table th.cis-week {
+  color: var(--text-color-secondary, #666);
+}
+.cis-table .cis-sticky {
+  position: sticky;
+  left: 0;
+  background: var(--background, #fff);
+  z-index: 1;
+  text-align: left;
+}
+.cis-total th,
+.cis-total td {
+  font-weight: 600;
+}
+
+/* Active alerts */
+.cis-alerts {
+  margin: 0.5rem 0 1rem;
+}
+.cis-alerts h2 {
+  margin: 0 0 0.5rem;
+}
+.cis-alert {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  align-items: baseline;
+  padding: 0.4rem 0.7rem;
+  margin-bottom: 0.35rem;
+  border-radius: 0.5rem;
+  border-left: 4px solid var(--warning-color, #fe820a);
+  background: color-mix(in srgb, var(--warning-color, #fe820a) 10%, transparent);
+}
+.cis-alert--critical {
+  border-left-color: var(--error-color, #cc0003);
+  background: color-mix(in srgb, var(--error-color, #cc0003) 10%, transparent);
+}
+.cis-alert__level {
+  font-weight: 700;
+  font-size: 0.8rem;
+}
+.cis-alert__detail {
+  font-size: 0.85rem;
+}
+
+/* Job page */
+.cis-back {
+  margin: 0 0 0.5rem;
+}
+.cis-job-link {
+  text-decoration: none;
+}
+.cis-job-link:hover {
+  text-decoration: underline;
+}
+.cis-filters {
+  align-items: center;
+}
+.cis-runs th.cis-stage-head {
+  max-width: 9rem;
+  white-space: normal;
+  font-size: 0.8rem;
+}
+.cis-st {
+  white-space: nowrap;
+}
+td.cis-st--ok {
+  background: color-mix(in srgb, var(--success-color, #138347) 14%, transparent);
+}
+td.cis-st--fail {
+  background: color-mix(in srgb, var(--error-color, #cc0003) 18%, transparent);
+}
+td.cis-st--unstable {
+  background: color-mix(in srgb, var(--warning-color, #fe820a) 18%, transparent);
+}
+td.cis-st--aborted {
+  background: color-mix(in srgb, var(--text-color-secondary, #999) 14%, transparent);
+}
+a.cis-st--fail,
+.cis-st--fail {
+  color: var(--error-color, #cc0003);
+}
+td.cis-st--skip {
+  color: var(--text-color-secondary, #999);
+  font-style: italic;
+}
+
+.cis-unknown {
+  color: var(--text-color-secondary, #999);
+}
+.cis-partial {
+  font-style: italic;
+  color: var(--text-color-secondary, #666);
+}
+.cis-good {
+  color: var(--success-color, #138347);
+}
+.cis-bad {
+  color: var(--error-color, #cc0003);
+}
+
+.cis-import__yaml {
+  width: 100%;
+  margin-top: 0.5rem;
+  font-family: var(--font-family-mono, monospace);
+  font-size: 0.85rem;
+}

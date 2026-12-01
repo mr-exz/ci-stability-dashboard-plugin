@@ -1,0 +1,27 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
+  <f:section title="CI Stability">
+    <f:entry>
+      <div id="ci-stability-config" class="cis-config-links">
+        <a href="${rootURL}/ci-stability/">Open the dashboard</a>
+        ·
+        <a href="${rootURL}/ci-stability/metrics" target="_blank" rel="noopener">Prometheus metrics</a>
+        <j:if test="${app.getPlugin('configuration-as-code') != null}">
+          ·
+          <a href="${rootURL}/ci-stability/configExport">Export as YAML</a>
+          ·
+          <a href="${rootURL}/ci-stability/#import-config">Import YAML</a>
+        </j:if>
+      </div>
+    </f:entry>
+    <f:entry title="Connections" description="Chat services alerts can go to; views refer to them by id.">
+      <f:repeatableHeteroProperty field="connections" hasHeader="true" addCaption="Add connection"/>
+    </f:entry>
+    <f:entry title="Views" description="Each view is a block on the dashboard: its jobs, lanes, alert rules and where its alerts go.">
+      <f:repeatableProperty field="views" add="Add view" header="View"/>
+    </f:entry>
+    <f:entry title="Delivery flows" description="Lead time across jobs, e.g. merged on main → verified → published: steps in order, runs tied by upstream cause, a URL parameter or a URL in a commit message.">
+      <f:repeatableProperty field="flows" add="Add flow" header="Flow"/>
+    </f:entry>
+  </f:section>
+</j:jelly>

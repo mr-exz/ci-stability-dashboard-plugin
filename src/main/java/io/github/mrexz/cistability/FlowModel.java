@@ -1,0 +1,382 @@
+package io.github.mrexz.cistability;
+
+import edu.umd.cs.findbugs.annotations.CheckForNull;
+import edu.umd.cs.findbugs.annotations.NonNull;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import net.sf.json.JSONArray;
+import net.sf.json.JSONNull;
+import net.sf.json.JSONObject;
+
+/**
+ * Delivery flows: chains of runs across jobs and their lead times.
+ *
+ * <p>A chain starts at a run of the first step (its start is the chain's start, e.g. the main-branch build a merge
+ * triggers). Each next step is a run of that step's jobs linked ({@link RunLinks}, by the step's link kinds) to the
+ * previous step's run; the first successful one is taken, else the chain failed at that step. A chain is
+ * <b>delivered</b> when every step succeeded, <b>failed</b> at the step whose linked runs all failed, <b>waiting</b>
+ * when the next step has no linked run yet, <b>stopped</b> when that lasts over a day (nothing went on).
+ *
+ * <p>Lead time to a step: from the chain's start to that step's successful end. Per step the time is split into
+ * the wait before it (from the previous step's end to its start: queue, approvals) and its run.
+ *
+ * <p>The JSON has the shape of a dashboard view with one lane ({@code all}), so the overview draws it with the
+ * same charts and tables; the chain cells carry their own fields.
+ */
+final class FlowModel {
+
+    static final long STOPPED_AFTER = DashboardModel.DAY;
+    static final int MAX_CHAINS = 200;
+
+    private FlowModel() {}
+
+    /** One step of a chain: the run taken for it. */
+    record Hit(@NonNull StatsStore.RunRow run, long waitMs) {
+        long endMs() {
+            return run.startedMs() + run.durationMs();
+        }
+    }
+
+    record Chain(
+            @NonNull String row,
+            @NonNull String project,
+            @NonNull List<Hit> hits,
+            @NonNull String status,
+            int failedStep) {
+        long startMs() {
+            return hits.get(0).run().startedMs();
+        }
+
+        /** Lead time to step k, when step k succeeded. */
+        @CheckForNull
+        Long leadTo(int k) {
+            if (k >= hits.size() || !"SUCCESS".equals(hits.get(k).run().result())) {
+                return null;
+            }
+            return hits.get(k).endMs() - startMs();
+        }
+    }
+
+    private static String key(String job, int number) {
+        return job + "#" + number;
+    }
+
+    /** Follow the links from a first-step run through the steps. */
+    @NonNull
+    static Chain follow(
+            @NonNull Flow flow,
+            @NonNull StatsStore.RunRow first,
+            @NonNull Map<String, StatsStore.RunRow> runs,
+            @NonNull Map<String, List<StatsStore.LinkRow>> incoming,
+            long nowMs) {
+        List<Hit> hits = new ArrayList<>();
+        hits.add(new Hit(first, 0));
+        String row = flow.steps().get(0).rowLabel(first.project());
+        if (!"SUCCESS".equals(first.result())) {
+            return new Chain(row, first.project(), hits, "failed", 0);
+        }
+        StatsStore.RunRow cur = first;
+        for (int k = 1; k < flow.steps().size(); k++) {
+            Flow.Step step = flow.steps().get(k);
+            List<StatsStore.RunRow> cands = new ArrayList<>();
+            for (StatsStore.LinkRow l : incoming.getOrDefault(key(cur.job(), cur.number()), List.of())) {
+                if (!step.linkBy().contains(l.kind())) {
+                    continue;
+                }
+                StatsStore.RunRow r = runs.get(key(l.job(), l.number()));
+                if (r != null && step.takes(r) && !cands.contains(r)) {
+                    cands.add(r);
+                }
+            }
+            long prevEnd = cur.startedMs() + cur.durationMs();
+            if (cands.isEmpty()) {
+                String status = nowMs - prevEnd > STOPPED_AFTER ? "stopped" : "waiting";
+                return new Chain(row, first.project(), hits, status, -1);
+            }
+            StatsStore.RunRow ok = cands.stream()
+                    .filter(r -> "SUCCESS".equals(r.result()))
+                    .min(Comparator.comparingLong(r -> r.startedMs() + r.durationMs()))
+                    .orElse(null);
+            StatsStore.RunRow taken = ok != null
+                    ? ok
+                    : cands.stream()
+                            .max(Comparator.comparingLong(StatsStore.RunRow::startedMs))
+                            .orElseThrow();
+            hits.add(new Hit(taken, Math.max(0, taken.startedMs() - prevEnd)));
+            if (ok == null) {
+                return new Chain(row, first.project(), hits, "failed", k);
+            }
+            cur = ok;
+        }
+        return new Chain(row, first.project(), hits, "delivered", -1);
+    }
+
+    /**
+     * When a flow can be measured: the start of the oldest first-step run a second-step run is linked to. Before
+     * that the next step did not exist yet (a job introduced later, links not recorded yet), so those runs are no
+     * chains at all — not "stopped" ones. {@link Long#MAX_VALUE} when nothing is linked yet; a one-step flow is
+     * measured from the start.
+     */
+    static long measuredFrom(
+            @NonNull Flow flow,
+            @NonNull Map<String, StatsStore.RunRow> runs,
+            @NonNull Map<String, List<StatsStore.LinkRow>> incoming) {
+        if (flow.steps().size() < 2) {
+            return Long.MIN_VALUE;
+        }
+        Flow.Step first = flow.steps().get(0);
+        Flow.Step next = flow.steps().get(1);
+        long min = Long.MAX_VALUE;
+        for (Map.Entry<String, List<StatsStore.LinkRow>> e : incoming.entrySet()) {
+            StatsStore.RunRow to = runs.get(e.getKey());
+            if (to == null || to.startedMs() >= min || !first.takes(to)) {
+                continue;
+            }
+            for (StatsStore.LinkRow l : e.getValue()) {
+                StatsStore.RunRow from = runs.get(key(l.job(), l.number()));
+                if (next.linkBy().contains(l.kind()) && from != null && next.takes(from)) {
+                    min = to.startedMs();
+                    break;
+                }
+            }
+        }
+        return min;
+    }
+
+    /**
+     * The chains of a flow whose first run started at or after {@code since} (and once the flow can be measured,
+     * {@link #measuredFrom}), oldest first.
+     */
+    @NonNull
+    static List<Chain> chains(
+            @NonNull Flow flow,
+            @NonNull List<StatsStore.RunRow> runs,
+            @NonNull List<StatsStore.LinkRow> links,
+            long since,
+            long nowMs) {
+        Map<String, StatsStore.RunRow> byKey = new HashMap<>();
+        runs.forEach(r -> byKey.put(key(r.job(), r.number()), r));
+        Map<String, List<StatsStore.LinkRow>> incoming = new HashMap<>();
+        for (StatsStore.LinkRow l : links) {
+            incoming.computeIfAbsent(key(l.toJob(), l.toNumber()), k -> new ArrayList<>())
+                    .add(l);
+        }
+        List<Chain> out = new ArrayList<>();
+        Flow.Step first = flow.steps().get(0);
+        long from = Math.max(since, measuredFrom(flow, byKey, incoming));
+        for (StatsStore.RunRow r : runs) {
+            if (r.startedMs() >= from && first.takes(r)) {
+                out.add(follow(flow, r, byKey, incoming, nowMs));
+            }
+        }
+        out.sort(Comparator.comparingLong(Chain::startMs));
+        return out;
+    }
+
+    /** Accumulates the chains of one cell (or KPI window). */
+    static final class Acc {
+        final int steps;
+        int chains;
+        int delivered;
+        int failed;
+        int waiting;
+        int stopped;
+        final List<List<Long>> reach = new ArrayList<>(); // per step: lead times to it
+
+        Acc(int steps) {
+            this.steps = steps;
+            for (int k = 0; k < steps; k++) {
+                reach.add(new ArrayList<>());
+            }
+        }
+
+        void add(@NonNull Chain c) {
+            chains++;
+            switch (c.status()) {
+                case "delivered" -> delivered++;
+                case "failed" -> failed++;
+                case "waiting" -> waiting++;
+                default -> stopped++;
+            }
+            for (int k = 0; k < steps; k++) {
+                Long l = c.leadTo(k);
+                if (l != null) {
+                    reach.get(k).add(l);
+                }
+            }
+        }
+
+        void merge(@NonNull Acc o) {
+            chains += o.chains;
+            delivered += o.delivered;
+            failed += o.failed;
+            waiting += o.waiting;
+            stopped += o.stopped;
+            for (int k = 0; k < steps; k++) {
+                reach.get(k).addAll(o.reach.get(k));
+            }
+        }
+
+        @NonNull
+        JSONObject json(@CheckForNull String state) {
+            JSONObject o = new JSONObject();
+            if (state != null) {
+                o.put("state", state);
+            }
+            o.put("chains", chains);
+            o.put("delivered", delivered);
+            o.put("failed", failed);
+            o.put("waiting", waiting);
+            o.put("stopped", stopped);
+            int ended = delivered + failed;
+            o.put("delivery_rate", ended == 0 ? JSONNull.getInstance() : (Object) ((double) delivered / ended));
+            for (int k = 1; k < steps; k++) {
+                List<Long> s = new ArrayList<>(reach.get(k));
+                s.sort(Comparator.naturalOrder());
+                String p = k == steps - 1 ? "lead" : "reach_" + k;
+                o.put(p + "_n", s.size());
+                o.put(p + "_median", s.isEmpty() ? JSONNull.getInstance() : (Object) DashboardModel.median(s));
+                o.put(p + "_p90", s.isEmpty() ? JSONNull.getInstance() : (Object) DashboardModel.p90(s));
+                o.put(p + "_mean", s.isEmpty() ? JSONNull.getInstance() : (Object) DashboardModel.mean(s));
+            }
+            return o;
+        }
+    }
+
+    @NonNull
+    static JSONArray compute(
+            @NonNull List<StatsStore.RunRow> runs,
+            @NonNull List<StatsStore.LinkRow> links,
+            @NonNull List<Flow> flows,
+            long nowMs,
+            @NonNull DashboardModel.Schedule schedule) {
+        List<DashboardModel.Column> cols = schedule.columns(nowMs);
+        long since = Math.min(cols.get(0).startMs(), nowMs - 14 * DashboardModel.DAY);
+        JSONArray out = new JSONArray();
+        for (Flow flow : flows) {
+            int n = flow.steps().size();
+            List<Chain> chains = chains(flow, runs, links, since, nowMs);
+
+            Map<String, List<Chain>> byRow = new TreeMap<>();
+            Map<String, String> rowProject = new HashMap<>();
+            for (Chain c : chains) {
+                byRow.computeIfAbsent(c.row(), k -> new ArrayList<>()).add(c);
+                rowProject.putIfAbsent(c.row(), c.project());
+            }
+
+            JSONArray rowsJson = new JSONArray();
+            List<List<Acc>> colAccs = new ArrayList<>();
+            List<Boolean> colKnown = new ArrayList<>();
+            for (int c = 0; c < cols.size(); c++) {
+                colAccs.add(new ArrayList<>());
+                colKnown.add(false);
+            }
+            for (Map.Entry<String, List<Chain>> e : byRow.entrySet()) {
+                long oldest = e.getValue().get(0).startMs();
+                Acc[] accs = new Acc[cols.size()];
+                for (int c = 0; c < cols.size(); c++) {
+                    accs[c] = new Acc(n);
+                }
+                for (Chain ch : e.getValue()) {
+                    int c = DashboardModel.columnOf(cols, ch.startMs());
+                    if (c >= 0) {
+                        accs[c].add(ch);
+                    }
+                }
+                JSONArray cells = new JSONArray();
+                for (int c = 0; c < cols.size(); c++) {
+                    if (cols.get(c).endMs() <= oldest) {
+                        cells.add(JSONNull.getInstance()); // before the recorded history of this row
+                    } else {
+                        cells.add(accs[c].json("complete"));
+                        colAccs.get(c).add(accs[c]);
+                        colKnown.set(c, true);
+                    }
+                }
+                JSONObject rj = new JSONObject();
+                rj.put("label", e.getKey());
+                rj.put("project", rowProject.get(e.getKey()));
+                rj.put("all", cells);
+                rowsJson.add(rj);
+            }
+            JSONArray total = new JSONArray();
+            for (int c = 0; c < cols.size(); c++) {
+                if (!colKnown.get(c)) {
+                    total.add(JSONNull.getInstance());
+                    continue;
+                }
+                Acc sum = new Acc(n);
+                colAccs.get(c).forEach(sum::merge);
+                total.add(sum.json("complete"));
+            }
+
+            JSONObject kpi = new JSONObject();
+            kpi.put("current", window(chains, n, nowMs - 7 * DashboardModel.DAY, nowMs + 1));
+            kpi.put("previous", window(chains, n, nowMs - 14 * DashboardModel.DAY, nowMs - 7 * DashboardModel.DAY));
+
+            JSONArray recent = new JSONArray();
+            List<Chain> newest = new ArrayList<>(chains);
+            newest.sort(Comparator.comparingLong(Chain::startMs).reversed());
+            for (Chain ch : newest.subList(0, Math.min(MAX_CHAINS, newest.size()))) {
+                recent.add(chainJson(flow, ch));
+            }
+
+            JSONObject fj = new JSONObject();
+            fj.put("id", flow.id());
+            fj.put("title", flow.title());
+            JSONArray steps = new JSONArray();
+            flow.steps().forEach(s -> steps.add(s.name()));
+            fj.put("steps", steps);
+            JSONArray lanes = new JSONArray();
+            JSONObject all = new JSONObject();
+            all.put("key", "all");
+            all.put("name", "All");
+            lanes.add(all);
+            fj.put("lanes", lanes);
+            fj.put("rows", rowsJson);
+            JSONObject totalJson = new JSONObject();
+            totalJson.put("all", total);
+            fj.put("total", totalJson);
+            fj.put("kpi", kpi);
+            fj.put("chains", recent);
+            out.add(fj);
+        }
+        return out;
+    }
+
+    private static JSONObject window(List<Chain> chains, int steps, long from, long to) {
+        Acc acc = new Acc(steps);
+        chains.stream().filter(c -> c.startMs() >= from && c.startMs() < to).forEach(acc::add);
+        return acc.json(null);
+    }
+
+    private static JSONObject chainJson(Flow flow, Chain ch) {
+        JSONObject o = new JSONObject();
+        o.put("row", ch.row());
+        o.put("status", ch.status());
+        o.put("failed_step", ch.failedStep());
+        o.put("start_ms", ch.startMs());
+        Long lead = ch.leadTo(flow.steps().size() - 1);
+        o.put("lead_ms", lead == null ? JSONNull.getInstance() : (Object) lead);
+        JSONArray hits = new JSONArray();
+        for (Hit h : ch.hits()) {
+            JSONObject ho = new JSONObject();
+            ho.put("job", h.run().job());
+            ho.put(
+                    "branch",
+                    h.run().branch() == null ? JSONNull.getInstance() : h.run().branch());
+            ho.put("number", h.run().number());
+            ho.put("result", h.run().result());
+            ho.put("start_ms", h.run().startedMs());
+            ho.put("duration_ms", h.run().durationMs());
+            ho.put("wait_ms", h.waitMs());
+            hits.add(ho);
+        }
+        o.put("hits", hits);
+        return o;
+    }
+}

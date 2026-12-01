@@ -1,0 +1,16 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:l="/lib/layout" xmlns:st="jelly:stapler">
+  <l:layout title="CI Stability – ${request2.getParameter('project')}" permission="${app.READ}">
+    <l:header>
+      <st:adjunct includes="io.jenkins.plugins.echarts"/>
+      <link rel="stylesheet" href="${resURL}/plugin/ci-stability-dashboard/css/dashboard.css" type="text/css"/>
+      <script src="${resURL}/plugin/ci-stability-dashboard/js/job.js" type="text/javascript"/>
+    </l:header>
+    <l:main-panel>
+      <p class="cis-back"><a href=".">← CI Stability</a></p>
+      <div id="cis-job" data-project="${request2.getParameter('project')}" data-root-url="${rootURL}">
+        <p class="cis-muted">Loading…</p>
+      </div>
+    </l:main-panel>
+  </l:layout>
+</j:jelly>
