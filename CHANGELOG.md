@@ -3,6 +3,13 @@
 Releases on GitHub take their notes from the section of their version here.
 After hosting in the jenkinsci organization, notes are drafted from pull request labels on GitHub Releases.
 
+## 1.0.1
+
+- sqlite-jdbc 3.54.1.0 (was 3.49.1.0).
+- Jenkins plugin parent POM 6.2250.va_d01d559a_209.
+- GitHub Actions: checkout v7, setup-java v6, upload-artifact v7.
+- MIT `LICENSE` file added to the repository.
+
 ## 1.0.0
 
 First release.

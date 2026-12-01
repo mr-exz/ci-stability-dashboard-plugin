@@ -210,9 +210,11 @@ make help     # all targets
 
 - **CI** (GitHub Actions, `ci.yml`): build, tests and SpotBugs on every push and pull request; the `.hpi` is
   attached to the run. The Jenkins security scan runs alongside.
-- **GitHub release** (`release.yml`): push a tag `v<version>` (`git tag v1.0.0 && git push origin v1.0.0`).
-  It builds that version and creates a release with the `.hpi` and the notes from that version's section of
-  [`CHANGELOG.md`](CHANGELOG.md).
+- **GitHub release** (`release.yml`): on every merge to `main`, the first `## <version>` section of
+  [`CHANGELOG.md`](CHANGELOG.md) is the version. If tag `v<version>` does not exist yet, the workflow builds
+  and tests it, tags the commit, and publishes a release with the `.hpi` and that section as notes; otherwise
+  it does nothing. To release, add a new section on top of `CHANGELOG.md` in the pull request. Pushing a tag
+  `v<version>` by hand works too.
 - **Jenkins update center**, after hosting in the `jenkinsci` organization: `cd.yaml` releases when a pull
   request labelled for release is merged. Versions are `<commit count>.v<commit hash>`; local builds are
   `999999-SNAPSHOT`.
