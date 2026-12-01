@@ -28,12 +28,11 @@ public record Notification(
     /** Markdown, as Mattermost (and most chat services) render it. */
     @NonNull
     public String markdown() {
-        String icon =
-                switch (kind) {
-                    case CRITICAL -> ":red_circle:";
-                    case WARNING -> ":warning:";
-                    case RECOVERED -> ":white_check_mark:";
-                };
+        String icon = switch (kind) {
+            case CRITICAL -> ":red_circle:";
+            case WARNING -> ":warning:";
+            case RECOVERED -> ":white_check_mark:";
+        };
         StringBuilder sb = new StringBuilder();
         sb.append(icon).append(" **").append(kind).append("**");
         if (kind == Kind.WARNING && "CRITICAL".equals(previous)) {

@@ -5,7 +5,7 @@
   <parent>
     <groupId>org.jenkins-ci.plugins</groupId>
     <artifactId>plugin</artifactId>
-    <version>6.2138.v03274d462c13</version>
+    <version>6.2250.va_d01d559a_209</version>
     <relativePath />
   </parent>
 
@@ -55,7 +55,7 @@
     <hpi.strictBundledArtifacts>true</hpi.strictBundledArtifacts>
     <!-- Third-party jars shipped inside the .hpi (strictBundledArtifacts requires the list). -->
     <hpi.bundledArtifacts>sqlite-jdbc</hpi.bundledArtifacts>
-    <sqlite-jdbc.version>3.49.1.0</sqlite-jdbc.version>
+    <sqlite-jdbc.version>3.54.1.0</sqlite-jdbc.version>
   </properties>
 
   <dependencyManagement>

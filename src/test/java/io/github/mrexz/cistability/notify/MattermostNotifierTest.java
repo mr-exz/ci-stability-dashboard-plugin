@@ -124,8 +124,9 @@ class MattermostNotifierTest {
         IOException e = assertThrows(
                 IOException.class, () -> new MattermostNotifier("mm", base, "bad", "acme", "ci").send(note(), null));
         assertTrue(e.getMessage().contains("HTTP 401"), e.getMessage());
-        e = assertThrows(IOException.class, () -> new MattermostNotifier("mm", base, "missing", "acme", "ci")
-                .send(note(), null));
+        e = assertThrows(
+                IOException.class,
+                () -> new MattermostNotifier("mm", base, "missing", "acme", "ci").send(note(), null));
         assertTrue(e.getMessage().contains("not found"), e.getMessage());
     }
 }
