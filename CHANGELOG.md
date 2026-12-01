@@ -7,6 +7,10 @@ followed by the list of merged pull requests, and renames it here to the version
 
 ## Unreleased
 
+- New alert **Build time** (per view, `alerts.buildTime`): the newest finished run of a branch took longer than
+  N minutes. Off by default.
+- New alert **Lead time** (per delivery flow, `leadTime` + `notify`): the newest chain of a row took longer than
+  N minutes, counting a chain still in progress, so a stuck one alerts before it ends. Off by default.
 ## 6.v4eb_cecd19a_c3 (2026-12-01)
 
 - Every merged pull request is released as version `<commit count>.v<commit hash>` (the Jenkins version scheme),

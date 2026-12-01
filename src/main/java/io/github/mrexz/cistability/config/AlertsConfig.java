@@ -5,6 +5,7 @@ import hudson.Extension;
 import hudson.Util;
 import hudson.model.AbstractDescribableImpl;
 import hudson.model.Descriptor;
+import io.github.mrexz.cistability.alert.BuildTimeRule;
 import io.github.mrexz.cistability.alert.DurationRule;
 import io.github.mrexz.cistability.alert.FlakyRule;
 import io.github.mrexz.cistability.alert.RateRule;
@@ -26,6 +27,7 @@ public class AlertsConfig extends AbstractDescribableImpl<AlertsConfig> {
     private RateRule successRate = new RateRule();
     private DurationRule durationRegression = new DurationRule();
     private FlakyRule flakiness = new FlakyRule();
+    private BuildTimeRule buildTime = new BuildTimeRule();
 
     @DataBoundConstructor
     public AlertsConfig() {}
@@ -45,6 +47,9 @@ public class AlertsConfig extends AbstractDescribableImpl<AlertsConfig> {
         }
         if (flakiness == null) {
             flakiness = new FlakyRule();
+        }
+        if (buildTime == null) {
+            buildTime = new BuildTimeRule();
         }
         return this;
     }
@@ -104,6 +109,15 @@ public class AlertsConfig extends AbstractDescribableImpl<AlertsConfig> {
     @DataBoundSetter
     public void setFlakiness(FlakyRule flakiness) {
         this.flakiness = flakiness == null ? new FlakyRule() : flakiness;
+    }
+
+    public BuildTimeRule getBuildTime() {
+        return buildTime;
+    }
+
+    @DataBoundSetter
+    public void setBuildTime(BuildTimeRule buildTime) {
+        this.buildTime = buildTime == null ? new BuildTimeRule() : buildTime;
     }
 
     @Extension

@@ -2,8 +2,10 @@ package io.github.mrexz.cistability;
 
 import edu.umd.cs.findbugs.annotations.CheckForNull;
 import edu.umd.cs.findbugs.annotations.NonNull;
+import io.github.mrexz.cistability.alert.BuildTimeRule;
 import io.github.mrexz.cistability.alert.DurationRule;
 import io.github.mrexz.cistability.alert.FlakyRule;
+import io.github.mrexz.cistability.alert.LeadTimeRule;
 import io.github.mrexz.cistability.alert.RateRule;
 import io.github.mrexz.cistability.alert.StreakRule;
 import java.util.ArrayList;
@@ -18,12 +20,18 @@ import java.util.Set;
  * Evaluates the alert rules over the stored runs. Pure: no Jenkins, no store; {@link AlertService} keeps the
  * state and sends the notifications on changes.
  *
- * <p>A subject is a (project, lane) — or a (branch job) for the red streak. A subject without enough data for a
- * rule (too few runs in the windows) gives no finding: its state stays as it was.
+ * <p>A subject is a (project, lane) — or a (branch job) for the red streak and the build time; a (flow, row) for
+ * the lead time of a delivery flow. A subject without enough data for a rule (too few runs in the windows) gives
+ * no finding: its state stays as it was.
  */
 final class AlertEngine {
 
     static final long WINDOW = 7 * DashboardModel.DAY;
+
+    /** The rule of a delivery flow's lead time; its findings have lane {@link #FLOW_LANE}. */
+    static final String LEAD_TIME = "leadtime";
+
+    static final String FLOW_LANE = "flow";
 
     private AlertEngine() {}
 
@@ -39,14 +47,20 @@ final class AlertEngine {
             @NonNull StreakRule streak,
             @NonNull RateRule rate,
             @NonNull DurationRule duration,
-            @NonNull FlakyRule flaky) {
+            @NonNull FlakyRule flaky,
+            @NonNull BuildTimeRule buildTime) {
 
         static Settings of(@NonNull io.github.mrexz.cistability.config.AlertsConfig a) {
             return new Settings(
-                    a.laneKeys(), a.getRedStreak(), a.getSuccessRate(), a.getDurationRegression(), a.getFlakiness());
+                    a.laneKeys(),
+                    a.getRedStreak(),
+                    a.getSuccessRate(),
+                    a.getDurationRegression(),
+                    a.getFlakiness(),
+                    a.getBuildTime());
         }
 
-        /** Every rule on, default thresholds, lanes main / release / all. */
+        /** Default rules and thresholds (build time off), lanes main / release / all. */
         static Settings defaults() {
             return of(new io.github.mrexz.cistability.config.AlertsConfig());
         }
@@ -57,6 +71,7 @@ final class AlertEngine {
                 case "rate" -> rate.isEnabled();
                 case "duration" -> duration.isEnabled();
                 case "flaky" -> flaky.isEnabled();
+                case "buildtime" -> buildTime.isEnabled();
                 default -> false;
             };
         }
@@ -88,6 +103,8 @@ final class AlertEngine {
             case "rate" -> "Success rate";
             case "duration" -> "Duration regression";
             case "flaky" -> "Flakiness";
+            case "buildtime" -> "Build time";
+            case LEAD_TIME -> "Lead time";
             default -> rule;
         };
     }
@@ -138,8 +155,74 @@ final class AlertEngine {
             if (s.flaky().isEnabled()) {
                 flaky(k, lr, s.flaky(), nowMs, out);
             }
+            if (s.buildTime().isEnabled()) {
+                buildTimes(k, lr, s.buildTime(), out);
+            }
         }
         return out;
+    }
+
+    /**
+     * The lead time alert of every flow that has it on: per row, the newest chain that is delivered (its lead time
+     * to the last step) or still in progress (the time so far). Failed and stopped chains are not slow, they are
+     * skipped; a row with no other chain in the last two weeks gives no finding.
+     */
+    @NonNull
+    static List<Finding> evaluateFlows(
+            @NonNull List<StatsStore.RunRow> runs,
+            @NonNull List<StatsStore.LinkRow> links,
+            @NonNull List<Flow> flows,
+            long nowMs) {
+        List<Finding> out = new ArrayList<>();
+        for (Flow flow : flows) {
+            LeadTimeRule rule = flow.leadTime();
+            if (!rule.isEnabled()) {
+                continue;
+            }
+            int last = flow.steps().size() - 1;
+            Map<String, FlowModel.Chain> newest = new LinkedHashMap<>();
+            for (FlowModel.Chain c : FlowModel.chains(flow, runs, links, nowMs - 2 * WINDOW, nowMs)) {
+                if ("delivered".equals(c.status()) || "waiting".equals(c.status())) {
+                    newest.put(c.row(), c); // oldest first: the last one put is the newest
+                }
+            }
+            for (FlowModel.Chain c : newest.values()) {
+                boolean delivered = "delivered".equals(c.status());
+                Long lead = delivered ? c.leadTo(last) : null;
+                long ms = lead != null ? lead : nowMs - c.startMs();
+                Level level = ms > rule.getCriticalMinutes() * 60_000L
+                        ? Level.CRITICAL
+                        : ms > rule.getWarningMinutes() * 60_000L ? Level.WARNING : Level.OK;
+                StatsStore.RunRow first = c.hits().get(0).run();
+                String from = (first.branch() == null ? first.job() : first.branch()) + " #" + first.number();
+                String state = delivered
+                        ? "delivered (" + flow.steps().get(last).name() + ")"
+                        : "in progress, last step reached: "
+                                + flow.steps().get(c.hits().size() - 1).name();
+                String key = LEAD_TIME + "|" + flow.id() + "|" + c.row();
+                out.add(new Finding(
+                        key,
+                        LEAD_TIME,
+                        c.project(),
+                        flow.title(),
+                        c.row(),
+                        FLOW_LANE,
+                        "Delivery flow",
+                        null,
+                        level,
+                        minutes(ms) + (delivered ? "" : " so far"),
+                        "chain from " + from + ", " + state + " (warning over " + rule.getWarningMinutes()
+                                + "m, critical over " + rule.getCriticalMinutes() + "m)"));
+            }
+        }
+        return out;
+    }
+
+    /** The flow id of a lead time alert key, or null for another rule's key. */
+    @edu.umd.cs.findbugs.annotations.CheckForNull
+    static String flowId(@NonNull String key) {
+        String[] parts = key.split("\\|", 3);
+        return parts.length == 3 && LEAD_TIME.equals(parts[0]) ? parts[1] : null;
     }
 
     private static Finding finding(
@@ -181,6 +264,35 @@ final class AlertEngine {
                     level,
                     streak + " failed in a row",
                     "last: " + where + "#" + last.number() + " " + last.result()));
+        }
+    }
+
+    /**
+     * Per branch job: the newest finished run against the limit. Aborted runs are skipped (cancelled, or cut by a
+     * timeout: their duration is not the build's).
+     */
+    private static void buildTimes(LaneKey k, List<StatsStore.RunRow> lr, BuildTimeRule rule, List<Finding> out) {
+        Map<String, StatsStore.RunRow> newest = new LinkedHashMap<>();
+        for (StatsStore.RunRow r : lr) {
+            if ("ABORTED".equals(r.result())) {
+                continue;
+            }
+            newest.merge(r.job(), r, (a, b) -> b.number() > a.number() ? b : a);
+        }
+        for (StatsStore.RunRow last : newest.values()) {
+            long ms = last.durationMs();
+            Level level = ms > rule.getCriticalMinutes() * 60_000L
+                    ? Level.CRITICAL
+                    : ms > rule.getWarningMinutes() * 60_000L ? Level.WARNING : Level.OK;
+            String where = last.branch() == null ? "" : last.branch() + " ";
+            out.add(finding(
+                    k,
+                    "buildtime",
+                    last.job(),
+                    level,
+                    minutes(ms),
+                    "last: " + where + "#" + last.number() + " " + last.result() + " (warning over "
+                            + rule.getWarningMinutes() + "m, critical over " + rule.getCriticalMinutes() + "m)"));
         }
     }
 
@@ -261,8 +373,11 @@ final class AlertEngine {
         return out;
     }
 
-    private static String minutes(long ms) {
+    static String minutes(long ms) {
         long s = Math.round(ms / 1000.0);
+        if (s >= 3600) {
+            return (s / 3600) + "h " + String.format(Locale.ROOT, "%02d", s / 60 % 60) + "m";
+        }
         return s < 60 ? s + "s" : (s / 60) + "m " + String.format(Locale.ROOT, "%02d", s % 60) + "s";
     }
 }

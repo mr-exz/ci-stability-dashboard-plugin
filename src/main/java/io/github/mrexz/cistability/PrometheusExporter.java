@@ -240,12 +240,13 @@ final class PrometheusExporter {
         }
 
         for (StatsStore.AlertState a : alerts) {
-            Section view = Section.of(sections, a.project());
+            String flowId = AlertEngine.flowId(a.key());
+            Section view = flowId != null ? null : Section.of(sections, a.project());
             o.add(
                     "ci_stability_alert",
                     1,
                     "view",
-                    view == null ? a.view() : view.id(),
+                    flowId != null ? flowId : view == null ? a.view() : view.id(),
                     "row",
                     a.row(),
                     "lane",

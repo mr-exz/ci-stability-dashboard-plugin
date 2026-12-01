@@ -43,6 +43,9 @@ class ConfigurationAsCodeTest {
         assertEquals("ci-notifications", comp.getNotify().get(0).getChannel());
         assertNull(views.get(1).getNotify().get(0).getChannel(), "no channel: the connection's default");
         assertFalse(views.get(2).getAlerts().getFlakiness().isEnabled());
+        assertTrue(comp.getAlerts().getBuildTime().isEnabled());
+        assertEquals(30, comp.getAlerts().getBuildTime().getWarningMinutes());
+        assertFalse(views.get(1).getAlerts().getBuildTime().isEnabled(), "off unless configured");
 
         // the runtime views
         List<Section> sections = c.sections();
@@ -60,6 +63,9 @@ class ConfigurationAsCodeTest {
                 List.of("Merged & built", "Verified", "Published"),
                 flows.get(0).steps().stream().map(Flow.Step::name).toList());
         assertEquals(java.util.Set.of("changelog"), flows.get(0).steps().get(2).linkBy());
+        assertTrue(flows.get(0).leadTime().isEnabled());
+        assertEquals(240, flows.get(0).leadTime().getCriticalMinutes());
+        assertEquals("ci-notifications", flows.get(0).targets().get(0).getChannel());
         assertTrue(c.tracks("promote-component"));
     }
 

@@ -46,6 +46,10 @@ unclassified:
             enabled: true
             warning: 2
             critical: 5
+          buildTime:                                       # the newest run of a branch took too long (off by default)
+            enabled: true
+            warningMinutes: 30
+            criticalMinutes: 60
         notify:
           - connection: "acme-mattermost"
             channel: "ci-notifications"
@@ -76,3 +80,10 @@ unclassified:
             jobs: "image-build"
             branches: "master"
             linkBy: "changelog"
+        leadTime:                                          # the newest chain of a component took too long (off by default)
+          enabled: true
+          warningMinutes: 120                              # a chain still in progress counts its time so far
+          criticalMinutes: 240
+        notify:                                            # where the flow's alerts go
+          - connection: "acme-mattermost"
+            channel: "ci-notifications"

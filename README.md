@@ -107,7 +107,7 @@ What you configure:
   - `jobs`: regex on the full name of multibranch projects or plain jobs; `(?<name>…)` gives the row label.
   - `lanes`: how branch runs split, first match wins. Default: Main `master|main`, Release
     `release/.*|releases/.*|support/.*`, PR, and Dev for the rest. A plain job has one lane, `all`.
-  - `alerts`: which lanes are watched, and the four [rules](#alerts).
+  - `alerts`: which lanes are watched, and the [rules](#alerts).
   - `notify`: connection id and channel per target.
 - **Delivery flows**: see below.
 
@@ -132,7 +132,7 @@ linked, so history from before the later jobs existed is not reported as stopped
 
 ## Alerts
 
-Four rules per view, each with `enabled` and warning / critical thresholds:
+Five rules per view, and one per delivery flow, each with `enabled` and warning / critical thresholds:
 
 | Rule | Measures |
 |---|---|
@@ -140,6 +140,10 @@ Four rules per view, each with `enabled` and warning / critical thresholds:
 | Success rate | passed runs over 7 days, with a minimum number of runs |
 | Duration regression | median or p90 of successful runs, last 7 days against the 7 before |
 | Flakiness | runs in 7 days that passed on a revision that had failed |
+| Build time (`buildTime`, off by default) | the newest finished run of a branch took longer than N minutes (aborted runs skipped) |
+| Lead time (`leadTime` on a flow, off by default) | the newest chain of a row took longer than N minutes to the last step; a chain still in progress counts its time so far, so a stuck one alerts before it ends |
+
+A flow's lead time alerts go to the flow's own `notify` targets.
 
 Alerts are evaluated after every recorded run (debounced) and hourly. A message goes out only when an alert
 changes state (OK → WARNING → CRITICAL, and RECOVERED), never again while it holds. The first evaluation on a

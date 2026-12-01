@@ -76,7 +76,12 @@ public class AlertService {
         CiStabilityConfiguration cfg = CiStabilityConfiguration.get();
         List<Section> sections = cfg.sections();
         StatsStore store = StatsStore.get();
-        List<AlertEngine.Finding> findings = AlertEngine.evaluate(store.allRuns(), sections, nowMs);
+        List<Flow> flows = cfg.flows();
+        List<StatsStore.RunRow> runs = store.allRuns();
+        List<AlertEngine.Finding> findings = new ArrayList<>(AlertEngine.evaluate(runs, sections, nowMs));
+        if (flows.stream().anyMatch(fl -> fl.leadTime().isEnabled())) {
+            findings.addAll(AlertEngine.evaluateFlows(runs, store.allLinks(), flows, nowMs));
+        }
         Map<String, StatsStore.AlertState> active = store.alerts();
         boolean baseline = store.meta(BASELINE) == null;
 
@@ -91,7 +96,9 @@ public class AlertService {
                 if (old != null) {
                     store.deleteAlert(f.key());
                     out.add(new Sent(
-                            f.project(), notification(Notification.Kind.RECOVERED, oldLevel, f, old.sinceMs())));
+                            f.key(),
+                            f.project(),
+                            notification(Notification.Kind.RECOVERED, oldLevel, f, old.sinceMs())));
                 }
                 continue;
             }
@@ -112,12 +119,21 @@ public class AlertService {
                     since,
                     nowMs));
             if (changed) {
-                out.add(new Sent(f.project(), notification(Notification.Kind.valueOf(newLevel), oldLevel, f, since)));
+                out.add(new Sent(
+                        f.key(), f.project(), notification(Notification.Kind.valueOf(newLevel), oldLevel, f, since)));
             }
         }
         // alerts of a rule turned off, of a lane no longer watched, or of a job no view tracks: gone silently
         for (StatsStore.AlertState a : active.values()) {
             if (seen.contains(a.key())) {
+                continue;
+            }
+            String flowId = AlertEngine.flowId(a.key());
+            if (flowId != null) {
+                Flow flow = flow(flows, flowId);
+                if (flow == null || !flow.leadTime().isEnabled()) {
+                    store.deleteAlert(a.key());
+                }
                 continue;
             }
             Section view = Section.of(sections, a.project());
@@ -137,14 +153,31 @@ public class AlertService {
         }
         List<Notification> sent = new ArrayList<>();
         for (Sent s : out) {
-            Section view = Section.of(sections, s.project());
-            send(cfg, view == null ? List.of() : view.targets(), s.notification());
+            send(cfg, targets(s.key(), s.project(), sections, flows), s.notification());
             sent.add(s.notification());
         }
         return sent;
     }
 
-    private record Sent(String project, Notification notification) {}
+    /** A flow's alerts go to the flow's targets, the others to the view's. */
+    @NonNull
+    static List<NotifyTarget> targets(
+            @NonNull String key, @NonNull String project, @NonNull List<Section> sections, @NonNull List<Flow> flows) {
+        String flowId = AlertEngine.flowId(key);
+        if (flowId != null) {
+            Flow flow = flow(flows, flowId);
+            return flow == null ? List.of() : flow.targets();
+        }
+        Section view = Section.of(sections, project);
+        return view == null ? List.of() : view.targets();
+    }
+
+    @edu.umd.cs.findbugs.annotations.CheckForNull
+    private static Flow flow(List<Flow> flows, String id) {
+        return flows.stream().filter(f -> f.id().equals(id)).findFirst().orElse(null);
+    }
+
+    private record Sent(String key, String project, Notification notification) {}
 
     private static Notification notification(
             Notification.Kind kind, String previous, AlertEngine.Finding f, long sinceMs) {
@@ -159,7 +192,13 @@ public class AlertService {
                             .replaceAll(":\\d\\d(\\.\\d+)?Z$", " UTC")
                     + ")";
         }
-        return new Notification(kind, previous, subject, detail, jobPageUrl(f.project()));
+        String url = AlertEngine.LEAD_TIME.equals(f.rule()) ? dashboardUrl() : jobPageUrl(f.project());
+        return new Notification(kind, previous, subject, detail, url);
+    }
+
+    private static String dashboardUrl() {
+        String root = Jenkins.get().getRootUrl();
+        return root == null ? null : root + "ci-stability/";
     }
 
     private static String jobPageUrl(String project) {
