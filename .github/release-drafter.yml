@@ -1,8 +1,8 @@
 # Release notes drafted from pull request titles, grouped by label: the categories of the jenkinsci organization
 # (https://github.com/jenkinsci/.github/blob/master/.github/release-drafter.yml). After hosting this file can be
 # replaced by the single line "_extends: .github" to follow the organization's defaults.
-name-template: $RESOLVED_VERSION
-tag-template: $RESOLVED_VERSION
+name-template: next # the draft; the release gets its real version when published
+tag-template: next
 categories:
   - title: 💥 Breaking changes
     labels: [breaking]

@@ -9,7 +9,12 @@ followed by the list of merged pull requests, and renames it here to the version
 
 - Releases follow the Jenkins way: merging a pull request labelled `enhancement`, `bug`, `dependencies`, … releases
   version `<commit count>.v<commit hash>`, with release notes drafted from pull request titles.
+- `CHANGELOG.md` stays: its `## Unreleased` section goes on top of each release's notes and is renamed to the
+  version after the release.
 - Plugin description in the plugin manager updated.
+- `Jenkinsfile` for ci.jenkins.io after hosting; Dependabot labels Maven updates `dependencies` (released) and
+  GitHub Actions updates `chore` (not released).
+- Release notes kept in a single draft named `next`, as in the jenkinsci organization; Release Drafter 7.
 
 ## 1.0.1
 
