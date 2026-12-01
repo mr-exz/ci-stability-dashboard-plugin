@@ -210,15 +210,20 @@ make help     # all targets
 
 - **CI** (GitHub Actions, `ci.yml`): build, tests and SpotBugs on every push and pull request; the `.hpi` is
   attached to the run. The Jenkins security scan runs alongside.
-- **GitHub release** (`release.yml`): on every merge to `main`, the first `## <version>` section of
-  [`CHANGELOG.md`](CHANGELOG.md) is the version. If tag `v<version>` does not exist yet, the workflow builds
-  and tests it, tags the commit, and publishes a release with the `.hpi` and that section as notes; otherwise
-  it does nothing. To release, add a new section on top of `CHANGELOG.md` in the pull request. Pushing a tag
-  `v<version>` by hand works too.
-- **Jenkins update center**, after hosting in the `jenkinsci` organization: `cd.yaml` releases when a pull
-  request labelled for release is merged. Versions are `<commit count>.v<commit hash>`; local builds are
-  `999999-SNAPSHOT`.
+  After hosting, ci.jenkins.io builds pull requests too (`Jenkinsfile`, Linux and Windows).
+- **Releases**, the Jenkins way ([JEP-229](https://www.jenkins.io/doc/developer/publishing/releasing-cd/)):
+  merging a pull request with a label that matters to users (`enhancement`, `bug`, `dependencies`, `breaking`,
+  …) releases version `<commit count>.v<commit hash>`. Release notes are drafted on
+  [GitHub Releases](https://github.com/mr-exz/ci-stability-dashboard-plugin/releases) from pull request titles,
+  grouped by label; `documentation`, `chore`, `test` and unlabelled pull requests only update the draft.
+  - [`CHANGELOG.md`](CHANGELOG.md): each pull request adds its lines under `## Unreleased` (the same text goes
+    in its description). A release puts that section on top of its notes and renames it to the version.
+  - Until hosting, `release.yml` publishes to GitHub Releases with the `.hpi` attached.
+  - After hosting in the `jenkinsci` organization, `cd.yaml` does the same and publishes to the Jenkins update
+    center; `release.yml` turns itself off there.
+  - Local builds are `999999-SNAPSHOT`.
 
 ## Changelog and license
 
-Changes: [`CHANGELOG.md`](CHANGELOG.md). Licensed under the [MIT License](LICENSE).
+Changes: [`CHANGELOG.md`](CHANGELOG.md) and
+[GitHub Releases](https://github.com/mr-exz/ci-stability-dashboard-plugin/releases). Licensed under the [MIT License](LICENSE).
