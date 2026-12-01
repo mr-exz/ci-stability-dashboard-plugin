@@ -3,6 +3,7 @@ package io.github.mrexz.cistability;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.mrexz.cistability.alert.BuildTimeRule;
 import io.github.mrexz.cistability.alert.DurationRule;
 import io.github.mrexz.cistability.alert.FlakyRule;
 import io.github.mrexz.cistability.alert.RateRule;
@@ -33,11 +34,15 @@ class AlertEngineTest {
         RateRule r = new RateRule();
         DurationRule d = new DurationRule();
         FlakyRule f = new FlakyRule();
+        BuildTimeRule b = new BuildTimeRule();
+        b.setWarningMinutes(30);
+        b.setCriticalMinutes(60);
+        b.setEnabled(rule.equals("buildtime"));
         s.setEnabled(rule.equals("streak"));
         r.setEnabled(rule.equals("rate"));
         d.setEnabled(rule.equals("duration"));
         f.setEnabled(rule.equals("flaky"));
-        return new AlertEngine.Settings(Set.of("main", "release", "all"), s, r, d, f);
+        return new AlertEngine.Settings(Set.of("main", "release", "all"), s, r, d, f, b);
     }
 
     private List<AlertEngine.Finding> eval(String rule) {
@@ -115,5 +120,97 @@ class AlertEngineTest {
         AlertEngine.Finding f = eval("flaky").get(0);
         assertEquals(AlertEngine.Level.WARNING, f.level());
         assertEquals("2 flaky revisions", f.value());
+    }
+
+    @Test
+    void buildTimeTakesTheNewestFinishedRunPerBranch() {
+        run("master", 5, "SUCCESS", 70, "a"); // older and slow: not the newest
+        run("master", 4, "FAILURE", 45, "b"); // the newest finished run: a failed run counts too
+        run("master", 3, "ABORTED", 120, "c"); // cut short or cancelled: skipped
+        run("release/1.0", 2, "SUCCESS", 20, "d");
+        List<AlertEngine.Finding> f = eval("buildtime");
+        AlertEngine.Finding master =
+                f.stream().filter(x -> x.job().endsWith("/master")).findFirst().orElseThrow();
+        assertEquals(AlertEngine.Level.WARNING, master.level(), "45m: over 30, under 60");
+        assertEquals("45m 00s", master.value());
+        assertTrue(master.detail().startsWith("last: master #2 FAILURE"), master.detail());
+        AlertEngine.Finding release = f.stream()
+                .filter(x -> x.job().endsWith("/release/1.0"))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(AlertEngine.Level.OK, release.level());
+        assertEquals("Build time", AlertEngine.ruleTitle(master.rule()));
+    }
+
+    @Test
+    void buildTimeIsOffByDefault() {
+        run("master", 1, "SUCCESS", 500, "a");
+        List<Section> views = Section.EXAMPLE; // default settings
+        assertTrue(AlertEngine.evaluate(runs, views, NOW).stream()
+                .noneMatch(x -> x.rule().equals("buildtime")));
+    }
+
+    @Test
+    void leadTimeOfTheNewestChainPerRowAndOfChainsInProgress() {
+        Flow.Step build = new Flow.Step(
+                "Built", java.util.regex.Pattern.compile("components/(?<name>.+)-build"), null, Set.of("upstream"));
+        Flow.Step verify = new Flow.Step(
+                "Verified", java.util.regex.Pattern.compile("promote-component"), null, Set.of("upstream"));
+        io.github.mrexz.cistability.alert.LeadTimeRule rule = new io.github.mrexz.cistability.alert.LeadTimeRule();
+        rule.setEnabled(true);
+        rule.setWarningMinutes(60);
+        rule.setCriticalMinutes(120);
+        Flow flow = new Flow("c2i", "Component to image", List.of(build, verify), rule, List.of());
+        List<StatsStore.LinkRow> links = new ArrayList<>();
+
+        // ddb: an older chain delivered in 3h, the newest in 50 min -> OK
+        StatsStore.RunRow c1 = comp("ddb", 1, 10 * HOUR, 20);
+        StatsStore.RunRow v1 = plain("promote-component", 1, 10 * HOUR - 20 * MIN_MS, 160);
+        links.add(new StatsStore.LinkRow(v1.job(), v1.number(), c1.job(), c1.number(), "upstream"));
+        StatsStore.RunRow c2 = comp("ddb", 2, 5 * HOUR, 20);
+        StatsStore.RunRow v2 = plain("promote-component", 2, 5 * HOUR - 20 * MIN_MS, 30);
+        links.add(new StatsStore.LinkRow(v2.job(), v2.number(), c2.job(), c2.number(), "upstream"));
+        // ui: built 2.5h ago, not verified yet -> in progress for 2h 30m: critical
+        comp("ui", 1, 150 * MIN_MS, 20);
+
+        List<AlertEngine.Finding> f = AlertEngine.evaluateFlows(runs, links, List.of(flow), NOW);
+        AlertEngine.Finding ddb =
+                f.stream().filter(x -> x.row().equals("ddb")).findFirst().orElseThrow();
+        assertEquals(AlertEngine.Level.OK, ddb.level());
+        assertEquals("50m 00s", ddb.value());
+        AlertEngine.Finding ui =
+                f.stream().filter(x -> x.row().equals("ui")).findFirst().orElseThrow();
+        assertEquals(AlertEngine.Level.CRITICAL, ui.level());
+        assertEquals("2h 30m so far", ui.value());
+        assertTrue(ui.detail().contains("in progress, last step reached: Built"), ui.detail());
+        assertEquals("c2i", AlertEngine.flowId(ui.key()));
+        assertEquals("Component to image", ui.view());
+
+        rule.setEnabled(false);
+        assertTrue(AlertEngine.evaluateFlows(runs, links, List.of(flow), NOW).isEmpty());
+    }
+
+    private static final long MIN_MS = 60_000L;
+
+    private StatsStore.RunRow comp(String c, int number, long agoMs, long durMin) {
+        StatsStore.RunRow r = new StatsStore.RunRow(
+                "components/" + c + "-build/master",
+                number,
+                "components/" + c + "-build",
+                "master",
+                false,
+                "r" + number,
+                NOW - agoMs,
+                durMin * MIN_MS,
+                "SUCCESS");
+        runs.add(r);
+        return r;
+    }
+
+    private StatsStore.RunRow plain(String job, int number, long agoMs, long durMin) {
+        StatsStore.RunRow r =
+                new StatsStore.RunRow(job, number, job, null, false, null, NOW - agoMs, durMin * MIN_MS, "SUCCESS");
+        runs.add(r);
+        return r;
     }
 }

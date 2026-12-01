@@ -2,14 +2,30 @@ package io.github.mrexz.cistability;
 
 import edu.umd.cs.findbugs.annotations.CheckForNull;
 import edu.umd.cs.findbugs.annotations.NonNull;
+import io.github.mrexz.cistability.alert.LeadTimeRule;
+import io.github.mrexz.cistability.config.NotifyTarget;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** A delivery flow as the runtime model (built from {@link io.github.mrexz.cistability.config.FlowConfig}). */
+/**
+ * A delivery flow as the runtime model (built from {@link io.github.mrexz.cistability.config.FlowConfig}).
+ *
+ * @param leadTime the lead time alert of the flow
+ * @param targets where the flow's alerts go
+ */
 public record Flow(
-        @NonNull String id, @NonNull String title, @NonNull List<Step> steps) {
+        @NonNull String id,
+        @NonNull String title,
+        @NonNull List<Step> steps,
+        @NonNull LeadTimeRule leadTime,
+        @NonNull List<NotifyTarget> targets) {
+
+    /** A flow without alerts (tests). */
+    public Flow(@NonNull String id, @NonNull String title, @NonNull List<Step> steps) {
+        this(id, title, steps, new LeadTimeRule(), List.of());
+    }
 
     static final Pattern DEFAULT_MAIN = Pattern.compile("master|main");
 

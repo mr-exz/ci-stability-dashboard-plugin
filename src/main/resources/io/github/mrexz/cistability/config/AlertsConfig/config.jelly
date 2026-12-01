@@ -7,4 +7,5 @@
   <f:entry title="Success rate"><f:property field="successRate"/></f:entry>
   <f:entry title="Duration regression"><f:property field="durationRegression"/></f:entry>
   <f:entry title="Flakiness"><f:property field="flakiness"/></f:entry>
+  <f:entry title="Build time"><f:property field="buildTime"/></f:entry>
 </j:jelly>

@@ -173,7 +173,7 @@ public class CiStabilityConfiguration extends GlobalConfiguration {
                 while (!ids.add(id)) {
                     id = id + "-2";
                 }
-                out.add(new Flow(id, fc.getName(), steps));
+                out.add(new Flow(id, fc.getName(), steps, fc.getLeadTime(), List.copyOf(fc.getNotify())));
             } catch (PatternSyntaxException e) {
                 LOGGER.log(Level.WARNING, "CI stability: flow ''{0}'' skipped, bad regex: {1}", new Object[] {
                     fc.getName(), e.getMessage()
