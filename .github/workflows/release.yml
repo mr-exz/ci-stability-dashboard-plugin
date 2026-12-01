@@ -63,7 +63,7 @@ jobs:
 
       - name: Update the draft release notes
         if: steps.check.outputs.release != 'true'
-        uses: release-drafter/release-drafter@v6
+        uses: release-drafter/release-drafter@v7
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
@@ -107,7 +107,7 @@ jobs:
 
       - name: Publish the release notes
         if: steps.check.outputs.release == 'true'
-        uses: release-drafter/release-drafter@v6
+        uses: release-drafter/release-drafter@v7
         with:
           version: ${{ steps.build.outputs.version }}
           tag: ${{ steps.build.outputs.version }}
