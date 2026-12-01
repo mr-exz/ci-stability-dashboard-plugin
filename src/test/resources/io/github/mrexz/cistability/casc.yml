@@ -13,6 +13,12 @@ unclassified:
           credentialsId: "ci-bot-mattermost"               # username/password: logs in, posts as that user
           team: "acme"
           channel: "ci-notifications"              # default and test channel
+      - http:                                              # any service that takes POST {"text": ...}
+          id: "relay"
+          url: "https://relay.example.com/v1/team/{team}/channel/{channel}"
+          credentialsId: "relay-userpass"                  # optional: Basic auth (or Secret text: Bearer token)
+          team: "acme"
+          channel: "ci-notifications"
     views:
       - name: "Components"
         jobs: 'components/(?<name>cp|cpc|ddb|ddb-model|kafka-gw|mpp-tdp-connectors|nfs-gw|s3-gw|table-gw|ui)-build'

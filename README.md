@@ -96,11 +96,16 @@ Three interchangeable ways, all the same `unclassified: ciStability:` YAML:
 
 What you configure:
 
-- **Connections**: chat services, referred to by id. Mattermost for now; other services can be added as
-  further `Notifier` implementations. A connection uses a Jenkins credential:
+- **Connections**: chat services, referred to by id: Mattermost, or a generic HTTP POST; other services can be
+  added as further `Notifier` implementations. A Mattermost connection uses a Jenkins credential:
   - *Username with password*: logs in through the Mattermost API and posts as that user;
   - *Secret text* holding a token: a bot or personal access token;
   - *Secret text* holding a URL: an incoming webhook.
+
+  **HTTP POST** (`http`) is a generic connection for anything that takes `POST {"text": "…"}`: a proxy or
+  relay in front of a chat service, a webhook receiver. Its URL may hold `{team}` and `{channel}`; an optional
+  credential is sent as HTTP Basic authentication (*Username with password*) or a Bearer token (*Secret text*),
+  and the message field can be renamed.
 
   Vault-backed credentials work like any other. **Send test message** checks the setup.
 - **Views**: one block on the dashboard each.

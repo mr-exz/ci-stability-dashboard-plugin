@@ -7,6 +7,13 @@ followed by the list of merged pull requests, and renames it here to the version
 
 ## Unreleased
 
+- New connection type **HTTP POST** (`http`) for any service that takes `POST {"text": "…"}`: a relay or proxy in
+  front of a chat service, a webhook receiver.
+  - The URL may hold `{team}` and `{channel}`, filled from the connection's team and the target's channel.
+  - Optional credential: *Username with password* is sent as HTTP Basic authentication, *Secret text* as a
+    Bearer token.
+  - The message field (`text`) can be renamed; **Send test message** checks the setup.
+
 ## 8.vda_a_5e0f45f73 (2026-12-01)
 
 - New alert **Build time** (per view, `alerts.buildTime`): the newest finished run of a branch took longer than

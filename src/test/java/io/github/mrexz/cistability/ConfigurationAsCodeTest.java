@@ -31,6 +31,11 @@ class ConfigurationAsCodeTest {
         assertEquals("ci-bot-mattermost", mm.getCredentialsId());
         assertEquals("acme", mm.getTeam());
         assertEquals("ci-notifications", mm.getChannel());
+        io.github.mrexz.cistability.notify.HttpNotifier relay =
+                assertInstanceOf(io.github.mrexz.cistability.notify.HttpNotifier.class, c.connection("relay"));
+        assertEquals("https://relay.example.com/v1/team/{team}/channel/{channel}", relay.getUrl());
+        assertEquals("relay-userpass", relay.getCredentialsId());
+        assertEquals("text", relay.getTextField());
 
         List<ViewConfig> views = c.getViews();
         assertEquals(3, views.size());
