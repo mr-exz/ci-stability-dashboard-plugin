@@ -128,7 +128,7 @@ public class MattermostNotifier extends Notifier {
     }
 
     @NonNull
-    private static StandardCredentials lookup(@CheckForNull String id) throws IOException {
+    static StandardCredentials lookup(@CheckForNull String id) throws IOException {
         if (id == null) {
             throw new IOException("no credentials selected");
         }
@@ -182,7 +182,7 @@ public class MattermostNotifier extends Notifier {
         return id;
     }
 
-    private static String enc(String s) {
+    static String enc(String s) {
         return URLEncoder.encode(s, StandardCharsets.UTF_8).replace("+", "%20");
     }
 
