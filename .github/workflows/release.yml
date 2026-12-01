@@ -2,11 +2,12 @@
 # to GitHub only: until the plugin is hosted in the jenkinsci organization, where cd.yaml takes over and this
 # workflow turns itself off.
 #
-# On every push to main, Release Drafter updates the draft release notes from the merged pull requests (titles,
-# grouped by label: .github/release-drafter.yml). When the merged pull request has a label that matters to users
-# (see RELEASE_LABELS), the commit is built and tested as version <commit count>.v<commit hash>, and the draft is
-# published as that release with the .hpi (install: Manage Jenkins -> Plugins -> Advanced settings -> Deploy
-# plugin). "Run workflow" on the Actions page releases main as it is.
+# Every merged pull request is a release: the commit is built and tested as version <commit count>.v<commit hash>,
+# and the release notes drafted by Release Drafter (pull request titles, grouped by label if any:
+# .github/release-drafter.yml) are published as that release with the .hpi (install: Manage Jenkins -> Plugins ->
+# Advanced settings -> Deploy plugin). A pull request labelled with one of SKIP_LABELS (Dependabot labels GitHub
+# Actions updates "chore") and a push to main without a pull request only update the draft notes.
+# "Run workflow" on the Actions page releases main as it is.
 #
 # The "## Unreleased" section of CHANGELOG.md, written by hand in the pull requests, goes on top of the notes;
 # after the release it is renamed to the version and committed to main.
@@ -26,10 +27,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # the labels of the release-drafter categories that trigger a release (as in jenkinsci's CD)
-  RELEASE_LABELS: >-
-    breaking removed major-enhancement major-rfe major-bug deprecated enhancement feature rfe
-    bug fix bugfix regression regression-fix localization developer dependencies
+  # a merged pull request with one of these labels is not released
+  SKIP_LABELS: chore skip-release
 
 jobs:
   release:
@@ -50,16 +49,22 @@ jobs:
             echo "release=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          prs=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq 'map(select(.merged_at != null)) | length')
+          if [ "${prs:-0}" = 0 ]; then
+            echo "a push without a pull request: only the draft notes are updated"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           labels=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '[.[].labels[].name] | unique | .[]')
           echo "labels of the merged pull request: ${labels:-none}"
-          release=false
+          release=true
           for l in $labels; do
-            for r in $RELEASE_LABELS; do
-              [ "$l" = "$r" ] && release=true
+            for r in $SKIP_LABELS; do
+              [ "$l" = "$r" ] && release=false
             done
           done
           echo "release=$release" >> "$GITHUB_OUTPUT"
-          [ "$release" = true ] || echo "no release label: only the draft notes are updated"
+          [ "$release" = true ] || echo "labelled to skip the release: only the draft notes are updated"
 
       - name: Update the draft release notes
         if: steps.check.outputs.release != 'true'
