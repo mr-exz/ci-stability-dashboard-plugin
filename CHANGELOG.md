@@ -7,8 +7,8 @@ followed by the list of merged pull requests, and renames it here to the version
 
 ## Unreleased
 
-- Releases follow the Jenkins way: merging a pull request labelled `enhancement`, `bug`, `dependencies`, … releases
-  version `<commit count>.v<commit hash>`, with release notes drafted from pull request titles.
+- Every merged pull request is released as version `<commit count>.v<commit hash>` (the Jenkins version scheme),
+  with release notes drafted from pull request titles; `chore` / `skip-release` pull requests are not released.
 - `CHANGELOG.md` stays: its `## Unreleased` section goes on top of each release's notes and is renamed to the
   version after the release.
 - Plugin description in the plugin manager updated.

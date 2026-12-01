@@ -211,16 +211,17 @@ make help     # all targets
 - **CI** (GitHub Actions, `ci.yml`): build, tests and SpotBugs on every push and pull request; the `.hpi` is
   attached to the run. The Jenkins security scan runs alongside.
   After hosting, ci.jenkins.io builds pull requests too (`Jenkinsfile`, Linux and Windows).
-- **Releases**, the Jenkins way ([JEP-229](https://www.jenkins.io/doc/developer/publishing/releasing-cd/)):
-  merging a pull request with a label that matters to users (`enhancement`, `bug`, `dependencies`, `breaking`,
-  …) releases version `<commit count>.v<commit hash>`. Release notes are drafted on
-  [GitHub Releases](https://github.com/mr-exz/ci-stability-dashboard-plugin/releases) from pull request titles,
-  grouped by label; `documentation`, `chore`, `test` and unlabelled pull requests only update the draft.
+- **Releases**: every merged pull request releases version `<commit count>.v<commit hash>`, the Jenkins
+  version scheme ([JEP-229](https://www.jenkins.io/doc/developer/publishing/releasing-cd/)). Release notes are
+  drafted on [GitHub Releases](https://github.com/mr-exz/ci-stability-dashboard-plugin/releases) from pull
+  request titles (grouped by label, if any). A pull request labelled `chore` or `skip-release` (Dependabot's
+  GitHub Actions updates) only updates the draft.
   - [`CHANGELOG.md`](CHANGELOG.md): each pull request adds its lines under `## Unreleased` (the same text goes
     in its description). A release puts that section on top of its notes and renames it to the version.
   - Until hosting, `release.yml` publishes to GitHub Releases with the `.hpi` attached.
-  - After hosting in the `jenkinsci` organization, `cd.yaml` does the same and publishes to the Jenkins update
-    center; `release.yml` turns itself off there.
+  - After hosting in the `jenkinsci` organization, `cd.yaml` takes over and publishes to the Jenkins update
+    center; `release.yml` turns itself off there. `cd.yaml` releases only pull requests with a label such as
+    `enhancement`, `bug` or `dependencies`, so from then on pull requests need one.
   - Local builds are `999999-SNAPSHOT`.
 
 ## Changelog and license
