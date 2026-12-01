@@ -7,6 +7,8 @@ followed by the list of merged pull requests, and renames it here to the version
 
 ## Unreleased
 
+## 6.v4eb_cecd19a_c3 (2026-12-01)
+
 - Every merged pull request is released as version `<commit count>.v<commit hash>` (the Jenkins version scheme),
   with release notes drafted from pull request titles; `chore` / `skip-release` pull requests are not released.
 - `CHANGELOG.md` stays: its `## Unreleased` section goes on top of each release's notes and is renamed to the
