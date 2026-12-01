@@ -7,6 +7,8 @@ followed by the list of merged pull requests, and renames it here to the version
 
 ## Unreleased
 
+## 10.v4b_71d3fd5553 (2026-12-01)
+
 - New connection type **HTTP POST** (`http`) for any service that takes `POST {"text": "…"}`: a relay or proxy in
   front of a chat service, a webhook receiver.
   - The URL may hold `{team}` and `{channel}`, filled from the connection's team and the target's channel.
