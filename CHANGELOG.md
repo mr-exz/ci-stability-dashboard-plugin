@@ -7,6 +7,8 @@ followed by the list of merged pull requests, and renames it here to the version
 
 ## Unreleased
 
+## 12.ve009de0d060e (2026-12-03)
+
 - Supports Jenkins 2.541.3 and newer (was 2.580.3): the plugin builds against the 2.541.x baseline, so it can
   be installed on the 2.541 LTS line and its matching plugin versions.
 - Delivery flows follow **features**: pull requests from Bitbucket Server / Data Center (`bitbucket:`) and their
