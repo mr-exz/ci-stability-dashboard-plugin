@@ -5,8 +5,10 @@ import edu.umd.cs.findbugs.annotations.NonNull;
 import hudson.Extension;
 import hudson.ExtensionList;
 import hudson.model.Descriptor;
+import io.github.mrexz.cistability.config.BitbucketSource;
 import io.github.mrexz.cistability.config.FlowConfig;
 import io.github.mrexz.cistability.config.FlowStepConfig;
+import io.github.mrexz.cistability.config.JiraSource;
 import io.github.mrexz.cistability.config.LaneConfig;
 import io.github.mrexz.cistability.config.ViewConfig;
 import io.github.mrexz.cistability.notify.Notifier;
@@ -39,6 +41,8 @@ public class CiStabilityConfiguration extends GlobalConfiguration {
     private List<Notifier> connections = new ArrayList<>();
     private List<ViewConfig> views = new ArrayList<>();
     private List<FlowConfig> flows = new ArrayList<>();
+    private BitbucketSource bitbucket;
+    private JiraSource jira;
 
     /** The views as the runtime model; rebuilt on change. */
     @CheckForNull
@@ -75,6 +79,8 @@ public class CiStabilityConfiguration extends GlobalConfiguration {
         connections = new ArrayList<>();
         views = new ArrayList<>();
         flows = new ArrayList<>();
+        bitbucket = null; // an unchecked optional block sends no key
+        jira = null;
         req.bindJSON(this, json);
         changed();
         return true;
@@ -126,6 +132,30 @@ public class CiStabilityConfiguration extends GlobalConfiguration {
     @DataBoundSetter
     public void setFlows(List<FlowConfig> flows) {
         this.flows = flows == null ? new ArrayList<>() : new ArrayList<>(flows);
+        changed();
+    }
+
+    /** Pull requests from Bitbucket; null: not read. */
+    @CheckForNull
+    public BitbucketSource getBitbucket() {
+        return bitbucket;
+    }
+
+    @DataBoundSetter
+    public void setBitbucket(BitbucketSource bitbucket) {
+        this.bitbucket = bitbucket;
+        changed();
+    }
+
+    /** Issues from Jira; null: not read (issue keys are still shown). */
+    @CheckForNull
+    public JiraSource getJira() {
+        return jira;
+    }
+
+    @DataBoundSetter
+    public void setJira(JiraSource jira) {
+        this.jira = jira != null && jira.getUrl() != null ? jira : null;
         changed();
     }
 

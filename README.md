@@ -18,6 +18,7 @@ keeping months of builds.
 - [Getting started](#getting-started)
 - [Configuration](#configuration)
 - [Delivery flows](#delivery-flows)
+- [Pull requests and tasks](#pull-requests-and-tasks)
 - [Alerts](#alerts)
 - [Prometheus](#prometheus)
 - [Store](#store)
@@ -46,7 +47,7 @@ for that period; *italic / faded* means a partial period (runs discarded before 
 
 ## Requirements
 
-- Jenkins 2.580 or newer.
+- Jenkins 2.541.3 or newer.
 - Pipeline jobs for stage data (through the Pipeline Stage View REST API); other jobs are recorded without
   stages.
 - Optional: [Configuration as Code](https://plugins.jenkins.io/configuration-as-code/), for the YAML export
@@ -134,6 +135,46 @@ A chain starts at a first-step run. The lead time to a step runs from that run's
 successful end; per step it splits into *wait* (queue, approvals) and *run*. A chain is delivered, failed at a
 step, in progress, or stopped (nothing went on for a day). Chains are counted from the first one that ever got
 linked, so history from before the later jobs existed is not reported as stopped.
+
+## Pull requests and tasks
+
+With `bitbucket:` set, a delivery flow also follows each **feature**: a pull request into a first-step project (a
+multibranch job built from Bitbucket Server / Data Center), from its task to the flow's last step.
+
+```yaml
+unclassified:
+  ciStability:
+    bitbucket: {}                   # repository and credentials of each project's own Bitbucket branch source
+    jira:                           # optional: lead time from the task's creation
+      url: "https://jira.example.com"
+      credentialsId: "jira-token"   # Secret text (personal access token) or username/password
+      keyPattern: '\b(OBJECT|TDC)-[1-9][0-9]*\b'
+```
+
+Phases of a feature:
+
+| Phase | From → to | Source |
+|---|---|---|
+| Backlog | task created → first commit | Jira |
+| Coding | first commit → pull request opened | Bitbucket |
+| Review | opened → merged | Bitbucket |
+| first step (e.g. *Merged & built*) | merged → end of the first branch run that built the merge commit | Jenkins |
+| each next step | its wait and run in the chain | Jenkins |
+
+- The pull requests of the tracked multibranch projects are read every `refreshMinutes` (15), as far back as
+  `lookbackDays` (90); only changed ones are fetched in detail. *Recalculate* reads them again.
+- The merge commit (merge, squash or fast-forward) is tied to the first run of the target branch whose revision
+  or changelog has it, so builds that take several merges at once count for each of them.
+- A pull request's issues are those Bitbucket's Jira integration links to it; without it, the keys in the branch
+  name, title and commit messages (`keyPattern`). With `jira:`, keys Jira does not know are dropped.
+- Lead time is from the first commit to the last step's success; *from task creation* starts at the task.
+- `jira:` is optional. Without it nothing else changes: the Backlog phase and the lead time from the task are
+  empty, issue keys are shown as plain text, and the dashboard says what configuring Jira adds.
+- The dashboard shows, per flow: lead time, review, coding and branch lifetime KPIs; *where the time goes* (the
+  median of each phase over delivered features, per component); and every feature with its task, pull request,
+  status (*In review · 2d*, *At Verified · 40m*, *Failed at Verified*) and a timeline bar, searchable by task, pull
+  request, author, branch or component.
+- Who can see a project on the dashboard sees its pull requests and the summaries of their Jira issues.
 
 ## Alerts
 

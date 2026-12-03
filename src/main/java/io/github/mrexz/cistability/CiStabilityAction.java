@@ -214,10 +214,20 @@ public class CiStabilityAction implements RootAction {
         }
         model.put("alerts", alerts);
         // delivery flows over the runs this user may see: a chain through a hidden job stops there
-        model.put(
-                "flows",
-                FlowModel.compute(
-                        runs, store.allLinks(), CiStabilityConfiguration.get().flows(), nowMs, schedule));
+        // with Bitbucket: the pull requests (and their issues) of the projects this user may see
+        FeatureModel.Data features = null;
+        CiStabilityConfiguration cfg = CiStabilityConfiguration.get();
+        if (cfg.getBitbucket() != null) {
+            List<StatsStore.PullRequestRow> prs = new ArrayList<>();
+            for (StatsStore.PullRequestRow pr : store.allPullRequests()) {
+                if (seen.computeIfAbsent(pr.project(), CiStabilityAction::visible)) {
+                    prs.add(pr);
+                }
+            }
+            features = new FeatureModel.Data(prs, store.allIssues(), store.allRunCommits(), cfg.getJira() != null);
+        }
+        model.put("flows", FlowModel.compute(runs, store.allLinks(), cfg.flows(), nowMs, schedule, features));
+        model.put("sources", PullRequestSync.get().status());
         return model;
     }
 
@@ -455,6 +465,7 @@ public class CiStabilityAction implements RootAction {
         } finally {
             rescanFinishedMs = System.currentTimeMillis();
             AlertService.get().evaluateSoon();
+            PullRequestSync.get().requestSync();
             rescanRunning = false;
         }
     }

@@ -245,3 +245,104 @@ td.cis-st--skip {
   font-family: var(--font-family-mono, monospace);
   font-size: 0.85rem;
 }
+
+/* --- features: pull requests and tasks through a flow --- */
+.cis-features-block {
+  margin: 1rem 0 1.5rem;
+}
+.cis-search {
+  min-width: 16rem;
+  max-width: 24rem;
+}
+.cis-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin: 0.5rem 0;
+  font-size: 0.85rem;
+}
+.cis-legend__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.cis-legend__swatch {
+  display: inline-block;
+  width: 0.8rem;
+  height: 0.8rem;
+  border-radius: 2px;
+}
+.cis-tl {
+  display: flex;
+  height: 0.9rem;
+  min-width: 4px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--light-grey, #e5e5e5);
+}
+.cis-tl__seg {
+  display: block;
+  min-width: 2px;
+  height: 100%;
+}
+.cis-tl__seg + .cis-tl__seg {
+  border-left: 1px solid var(--background, #fff);
+}
+.cis-tl__seg--running {
+  background-image: repeating-linear-gradient(
+    45deg,
+    rgba(255, 255, 255, 0.35) 0,
+    rgba(255, 255, 255, 0.35) 4px,
+    transparent 4px,
+    transparent 8px
+  );
+}
+.cis-breakdown {
+  display: grid;
+  grid-template-columns: minmax(6rem, max-content) 1fr max-content;
+  gap: 0.35rem 0.75rem;
+  align-items: center;
+  margin: 0.5rem 0 1rem;
+}
+.cis-breakdown__row {
+  display: contents;
+}
+.cis-breakdown__row--all .cis-breakdown__label,
+.cis-breakdown__row--all .cis-breakdown__total {
+  font-weight: 600;
+}
+.cis-breakdown__total {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.cis-features td {
+  vertical-align: top;
+}
+.cis-feature__pr .cis-job-link {
+  display: inline-block;
+  max-width: 28rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+.cis-feature__sub {
+  font-size: 0.8rem;
+  max-width: 28rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cis-feature__tl {
+  min-width: 12rem;
+  width: 30%;
+  vertical-align: middle !important;
+}
+@media (max-width: 700px) {
+  .cis-breakdown {
+    grid-template-columns: 1fr max-content;
+  }
+  .cis-breakdown__track {
+    grid-column: 1 / -1;
+  }
+}

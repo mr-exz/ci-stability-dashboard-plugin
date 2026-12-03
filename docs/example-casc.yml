@@ -6,6 +6,13 @@
 # a multibranch image build (image-build) whose master builds the merge the promote run made.
 unclassified:
   ciStability:
+    bitbucket:                                             # pull requests: repository and credentials of each project's Bitbucket source
+      lookbackDays: 90
+      refreshMinutes: 15
+    jira:                                                  # tasks: lead time from the issue's creation
+      url: "https://jira.example.com"
+      credentialsId: "jira-token"                          # Secret text (PAT, Bearer) or username/password
+      keyPattern: '\b(ACME|OPS)-[1-9][0-9]*\b'
     connections:
       - mattermost:
           id: "acme-mattermost"

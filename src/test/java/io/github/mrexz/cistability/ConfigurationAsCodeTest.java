@@ -72,6 +72,15 @@ class ConfigurationAsCodeTest {
         assertEquals(240, flows.get(0).leadTime().getCriticalMinutes());
         assertEquals("ci-notifications", flows.get(0).targets().get(0).getChannel());
         assertTrue(c.tracks("promote-component"));
+
+        // pull requests and tasks
+        assertEquals(90, c.getBitbucket().getLookbackDays());
+        assertEquals(15, c.getBitbucket().getRefreshMinutes());
+        assertNull(c.getBitbucket().getCredentialsId(), "the projects' own credentials");
+        assertEquals("https://jira.example.com", c.getJira().getUrl());
+        assertEquals("jira-token", c.getJira().getCredentialsId());
+        assertTrue(c.getJira().keyRegex().matcher("fix ACME-12 now").find());
+        assertFalse(c.getJira().keyRegex().matcher("UTF-8").find());
     }
 
     @Test

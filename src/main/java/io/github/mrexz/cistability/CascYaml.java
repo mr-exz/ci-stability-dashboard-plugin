@@ -1,7 +1,9 @@
 package io.github.mrexz.cistability;
 
 import edu.umd.cs.findbugs.annotations.NonNull;
+import io.github.mrexz.cistability.config.BitbucketSource;
 import io.github.mrexz.cistability.config.FlowConfig;
+import io.github.mrexz.cistability.config.JiraSource;
 import io.github.mrexz.cistability.config.ViewConfig;
 import io.github.mrexz.cistability.notify.Notifier;
 import io.jenkins.plugins.casc.ConfigurationContext;
@@ -162,16 +164,22 @@ final class CascYaml {
         List<Notifier> connections = new ArrayList<>(cfg.getConnections());
         List<ViewConfig> views = new ArrayList<>(cfg.getViews());
         List<FlowConfig> flows = new ArrayList<>(cfg.getFlows());
+        BitbucketSource bitbucket = cfg.getBitbucket();
+        JiraSource jira = cfg.getJira();
         try {
             cfg.setConnections(List.of());
             cfg.setViews(List.of());
             cfg.setFlows(List.of());
+            cfg.setBitbucket(null);
+            cfg.setJira(null);
             ConfigurationContext ctx = new ConfigurationContext(ConfiguratorRegistry.get());
             unclassified(ctx).configure(doc, ctx);
         } catch (RuntimeException e) { // ConfiguratorException is one
             cfg.setConnections(connections);
             cfg.setViews(views);
             cfg.setFlows(flows);
+            cfg.setBitbucket(bitbucket);
+            cfg.setJira(jira);
             throw e;
         }
     }

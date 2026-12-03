@@ -32,7 +32,9 @@
     if (s < 60) return s + "s";
     var m = Math.floor(s / 60);
     if (m < 60) return m + "m " + pad(s % 60) + "s";
-    return Math.floor(m / 60) + "h " + pad(m % 60) + "m";
+    var h = Math.floor(m / 60);
+    if (h < 48) return h + "h " + pad(m % 60) + "m";
+    return Math.floor(h / 24) + "d " + (h % 24) + "h";
   }
   function pad(n) {
     return (n < 10 ? "0" : "") + n;
@@ -505,6 +507,258 @@
     });
   }
 
+  // --- features: pull requests and tasks through the flow ------------------
+
+  var PHASE_COLORS = ["#9b8fd9", "#4aa3df", "#e3a13b", "#3fb68b", "#2f8f9d", "#d36f9c", "#7a9a3a", "#c0623b"];
+  var FEATURE_STATUS = {
+    in_review: ["In review", "skip"],
+    merged: ["Merged, not built yet", "skip"],
+    delivered: ["Delivered", "ok"],
+    failed: ["Failed", "fail"],
+    waiting: ["In progress", "skip"],
+    stopped: ["Stopped", "aborted"],
+  };
+  var FEATURE_FILTERS = ["all", "open", "delivered", "failed"];
+  var FEATURE_FILTER_LABEL = { all: "All", open: "In progress", delivered: "Delivered", failed: "Failed / stopped" };
+  var MAX_FEATURE_ROWS = 100;
+
+  function phaseColor(k) {
+    return PHASE_COLORS[k % PHASE_COLORS.length];
+  }
+
+  /** "In review · 2d 3h", "Waiting for Verified · 40m", "Failed at Verified", "Delivered". */
+  function featureStatus(f, names) {
+    var s = FEATURE_STATUS[f.status] || [f.status, "skip"];
+    var text = s[0];
+    if (f.status === "failed" && f.failed_step >= 0) {
+      text += " at " + names[3 + f.failed_step];
+    } else {
+      f.phases.forEach(function (ph, k) {
+        if (ph && ph.running) text = (k === 2 ? "In review" : "At " + names[k]) + " · " + fmtDur(ph.ms);
+      });
+    }
+    return { text: text, cls: s[1] };
+  }
+
+  /** A stacked bar of phases, each segment as wide as its share; the backlog only with fromTask. */
+  function phaseBar(values, names, fromTask, widthPct) {
+    var bar = el("div", "cis-tl");
+    if (widthPct != null) bar.style.width = Math.max(widthPct, 0.5) + "%";
+    var total = 0;
+    values.forEach(function (v, k) { if (v && (fromTask || k > 0)) total += v.ms; });
+    values.forEach(function (v, k) {
+      if (!v || !v.ms || (!fromTask && k === 0)) return;
+      var seg = el("span", "cis-tl__seg" + (v.running ? " cis-tl__seg--running" : ""));
+      seg.style.flexGrow = String(Math.max(1, Math.round((v.ms / total) * 1000)));
+      seg.style.backgroundColor = phaseColor(k);
+      seg.title = names[k] + ": " + fmtDur(v.ms) + (v.running ? " so far" : "");
+      bar.appendChild(seg);
+    });
+    return bar;
+  }
+
+  function phaseLegend(names, fromTask) {
+    var box = el("div", "cis-legend");
+    names.forEach(function (n, k) {
+      if (!fromTask && k === 0) return;
+      var item = el("span", "cis-legend__item");
+      var sw = el("span", "cis-legend__swatch");
+      sw.style.backgroundColor = phaseColor(k);
+      item.appendChild(sw);
+      item.appendChild(document.createTextNode(n));
+      box.appendChild(item);
+    });
+    return box;
+  }
+
+  /** Where the time goes: the median of each phase over delivered features, per component. */
+  function renderBreakdown(fs, fromTask) {
+    var box = el("div", "cis-breakdown");
+    var sums = fs.breakdown.map(function (b) {
+      var t = 0;
+      b.median.forEach(function (v, k) { if (v != null && (fromTask || k > 0)) t += v; });
+      return t;
+    });
+    var max = Math.max.apply(null, sums.concat([1]));
+    fs.breakdown.forEach(function (b, i) {
+      var row = el("div", "cis-breakdown__row" + (b.row === "All" ? " cis-breakdown__row--all" : ""));
+      row.appendChild(el("div", "cis-breakdown__label", b.row));
+      var track = el("div", "cis-breakdown__track");
+      var values = b.median.map(function (v) { return v == null ? null : { ms: v, running: false }; });
+      track.appendChild(phaseBar(values, fs.phases, fromTask, (sums[i] / max) * 100));
+      row.appendChild(track);
+      var tot = el("div", "cis-breakdown__total", fmtDur(sums[i]));
+      tot.title = "Sum of the phase medians over " + b.n + " delivered features";
+      row.appendChild(tot);
+      box.appendChild(row);
+    });
+    return box;
+  }
+
+  function issueCell(f) {
+    var td = el("td", "cis-feature__task");
+    if (!f.issues.length) {
+      td.appendChild(el("span", "cis-muted", "—"));
+      return td;
+    }
+    f.issues.forEach(function (i, n) {
+      if (n) td.appendChild(document.createTextNode(" "));
+      var a = el(i.url ? "a" : "span", "cis-job-link", i.key);
+      if (i.url) {
+        a.href = i.url;
+        a.target = "_blank";
+        a.rel = "noopener";
+      }
+      a.title = [i.type, i.status, i.summary, i.created_ms ? "created " + fmtTime(i.created_ms) : null]
+        .filter(Boolean).join(" · ");
+      td.appendChild(a);
+    });
+    var first = f.issues[0];
+    if (first.summary) td.appendChild(el("div", "cis-muted cis-feature__sub", first.summary));
+    return td;
+  }
+
+  function prCell(f) {
+    var td = el("td", "cis-feature__pr");
+    var a = el(f.pr.url ? "a" : "span", "cis-job-link", "#" + f.pr.id + " " + f.pr.title);
+    if (f.pr.url) {
+      a.href = f.pr.url;
+      a.target = "_blank";
+      a.rel = "noopener";
+    }
+    a.title = f.pr.title;
+    td.appendChild(a);
+    var sub = [f.row, f.pr.author, f.pr.from ? f.pr.from + " → " + (f.pr.to || "") : null,
+      f.pr.commits ? f.pr.commits + " commits" : null].filter(Boolean).join(" · ");
+    td.appendChild(el("div", "cis-muted cis-feature__sub", sub));
+    return td;
+  }
+
+  function featureMatches(f, q, filter) {
+    if (filter === "open" && ["in_review", "merged", "waiting"].indexOf(f.status) < 0) return false;
+    if (filter === "delivered" && f.status !== "delivered") return false;
+    if (filter === "failed" && f.status !== "failed" && f.status !== "stopped") return false;
+    if (!q) return true;
+    var hay = [f.row, f.pr.title, f.pr.author, f.pr.from, "#" + f.pr.id].concat(
+      f.issues.map(function (i) { return i.key + " " + (i.summary || ""); })).join(" ").toLowerCase();
+    return hay.indexOf(q) >= 0;
+  }
+
+  function featuresTable(model, flow, fs, state) {
+    var root = document.getElementById("cis-root").getAttribute("data-root-url") || "";
+    var q = state.query.trim().toLowerCase();
+    var shown = fs.items.filter(function (f) { return featureMatches(f, q, state.filter); });
+    var wrap = el("div", "cis-table-wrap");
+    var table = el("table", "jenkins-table jenkins-table--small cis-table cis-features");
+    var hr = el("tr");
+    ["Task", "Pull request", "Status", "Where the time went", state.fromTask ? "Task → done" : "Commit → done"]
+      .forEach(function (h) { hr.appendChild(el("th", null, h)); });
+    var thead = el("thead");
+    thead.appendChild(hr);
+    table.appendChild(thead);
+    var tbody = el("tbody");
+    var now = Date.now();
+    shown.slice(0, MAX_FEATURE_ROWS).forEach(function (f) {
+      var tr = el("tr");
+      tr.appendChild(issueCell(f));
+      tr.appendChild(prCell(f));
+      var st = featureStatus(f, fs.phases);
+      var std = el("td", "cis-st cis-st--" + st.cls, st.text);
+      if (f.runs.length) {
+        var last = f.runs[f.runs.length - 1];
+        std.appendChild(document.createElement("br"));
+        var a = el("a", "cis-job-link", last.job.split("/").slice(-2).join("/") + " #" + last.number);
+        a.href = root + "/job/" + last.job.split("/").map(encodeURIComponent).join("/job/") + "/" + last.number + "/";
+        std.appendChild(a);
+      }
+      tr.appendChild(std);
+      var tl = el("td", "cis-feature__tl");
+      tl.appendChild(phaseBar(f.phases, fs.phases, state.fromTask, null));
+      tr.appendChild(tl);
+      var lead = state.fromTask ? f.task_lead_ms : f.lead_ms;
+      var td = el("td", "cis-cell");
+      if (lead != null) {
+        td.textContent = fmtDur(lead);
+      } else {
+        var start = state.fromTask ? f.start_ms : (f.pr.first_commit_ms != null ? Math.min(f.pr.first_commit_ms, f.pr.created_ms) : f.pr.created_ms);
+        td.textContent = fmtDur(now - start);
+        td.classList.add("cis-muted");
+        td.title = "Not delivered: time so far";
+      }
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    var note = shown.length + " of " + fs.items.length + " features";
+    if (shown.length > MAX_FEATURE_ROWS) note += ", the newest " + MAX_FEATURE_ROWS + " shown: search to narrow";
+    wrap.appendChild(el("p", "cis-muted cis-note", note));
+    return wrap;
+  }
+
+  function renderFeatures(model, flow) {
+    var fs = flow.features;
+    var box = el("div", "cis-features-block");
+    box.appendChild(el("h3", null, "Features: task → pull request → " + flow.steps[flow.steps.length - 1]));
+    var c = fs.kpi.current, p = fs.kpi.previous;
+    var last = flow.steps[flow.steps.length - 1];
+    var kpis = el("div", "cis-kpis");
+    kpis.appendChild(kpiTile("First commit → " + last + ", median", c.lead_median, p.lead_median, fmtDur, true,
+      "n=" + (c.lead_n || 0) + " merged in 7 days"));
+    if (fs.jira) kpis.appendChild(kpiTile("Task created → " + last + ", median", c.task_lead_median, p.task_lead_median, fmtDur, true,
+      "n=" + (c.task_lead_n || 0)));
+    kpis.appendChild(kpiTile("Review: PR opened → merged", c.review_median, p.review_median, fmtDur, true, "median, n=" + (c.review_n || 0)));
+    kpis.appendChild(kpiTile("Coding: first commit → PR", c.coding_median, p.coding_median, fmtDur, true, "median"));
+    kpis.appendChild(kpiTile("Branch lifetime", c.branch_life_median, p.branch_life_median, fmtDur, true, "first commit → merged, median"));
+    kpis.appendChild(kpiTile("Merged, 7 days", c.merged, p.merged, fmtInt, false));
+    kpis.appendChild(kpiTile("Open pull requests", fs.kpi.open, null, fmtInt, true));
+    box.appendChild(kpis);
+
+    // without Jira there is no task creation time: lead time starts at the first commit
+    var state = { fromTask: fs.jira && loadPref("fromTask", "0") === "1", query: "", filter: "all" };
+    var controls = el("div", "cis-controls");
+    var startBar = el("div", "cis-tabs");
+    var filterBar = el("div", "cis-tabs");
+    var search = el("input", "jenkins-input cis-search");
+    search.type = "search";
+    search.placeholder = "Task, PR, author, branch, component…";
+    if (fs.jira) controls.appendChild(startBar);
+    controls.appendChild(filterBar);
+    controls.appendChild(search);
+    box.appendChild(controls);
+    var body = el("div");
+    box.appendChild(body);
+    var src = model.sources;
+    if (src && src.error) box.appendChild(el("p", "cis-muted cis-note cis-bad", "Last read of pull requests / issues: " + src.error));
+    if (!fs.jira) {
+      box.appendChild(el("p", "cis-muted cis-note",
+        "Lead time starts at the first commit. Configure Jira (Manage Jenkins → System → CI Stability → Issues from Jira) " +
+        "for the backlog phase, lead time from the task's creation, and task summaries and links."));
+    }
+
+    function draw() {
+      tabs(startBar, ["0", "1"], state.fromTask ? "1" : "0",
+        function (v) { return v === "1" ? "From task creation" : "From first commit"; },
+        function (v) { state.fromTask = v === "1"; savePref("fromTask", v); draw(); });
+      tabs(filterBar, FEATURE_FILTERS, state.filter, function (v) { return FEATURE_FILTER_LABEL[v]; },
+        function (v) { state.filter = v; draw(); });
+      body.textContent = "";
+      body.appendChild(phaseLegend(fs.phases, state.fromTask));
+      if (fs.breakdown.length) {
+        body.appendChild(el("h4", null, "Where the time goes (median per phase, delivered features)"));
+        body.appendChild(renderBreakdown(fs, state.fromTask));
+      }
+      body.appendChild(featuresTable(model, flow, fs, state));
+    }
+    var timer = null;
+    search.addEventListener("input", function () {
+      clearTimeout(timer);
+      timer = setTimeout(function () { state.query = search.value; draw(); }, 150);
+    });
+    draw();
+    return box;
+  }
+
   // --- delivery flows -----------------------------------------------------
 
   function flowCellTitle(c) {
@@ -590,6 +844,7 @@
     kpis.appendChild(kpiTile("Failed, 7 days", c.failed, p.failed, fmtInt, true));
     kpis.appendChild(kpiTile("In progress", c.waiting, null, fmtInt, true));
     card.appendChild(kpis);
+    if (flow.features) card.appendChild(renderFeatures(model, flow));
 
     var metrics = flowMetrics(flow);
     var state = { view: loadPref("view", "charts"), metric: metrics[0] };
@@ -605,7 +860,7 @@
     card.appendChild(body);
     card.appendChild(el("p", "cis-muted cis-note",
       "Lead time: from the start of the " + flow.steps[0] + " run to the successful end of the step; over delivered chains. Hover for counts."));
-    card.appendChild(el("h3", null, "Recent chains"));
+    card.appendChild(el("h3", null, "Recent builds through the flow"));
     card.appendChild(chainsTable(model, flow));
 
     function draw() {

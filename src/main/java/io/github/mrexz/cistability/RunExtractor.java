@@ -7,12 +7,16 @@ import edu.umd.cs.findbugs.annotations.NonNull;
 import hudson.model.Job;
 import hudson.model.Result;
 import hudson.model.Run;
+import hudson.scm.ChangeLogSet;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Predicate;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import jenkins.branch.MultiBranchProject;
+import jenkins.scm.RunWithSCM;
 import jenkins.scm.api.SCMHead;
 import jenkins.scm.api.SCMRevisionAction;
 import jenkins.scm.api.mixin.ChangeRequestSCMHead;
@@ -73,7 +77,34 @@ final class RunExtractor {
                 run.getTimeInMillis(),
                 duration,
                 result.toString());
-        return new StatsStore.Recorded(row, stages(run, job), RunLinks.of(run, job));
+        return new StatsStore.Recorded(row, stages(run, job), RunLinks.of(run, job), k.pr() ? List.of() : commits(run));
+    }
+
+    static final int MAX_COMMITS = 500;
+
+    /**
+     * The commits of a run's changelog (ids, as the SCM reports them): a merged pull request is tied to the first
+     * branch run that built its merge commit. Empty when the run has no changelog or it cannot be read.
+     */
+    @NonNull
+    static List<String> commits(@NonNull Run<?, ?> run) {
+        if (!(run instanceof RunWithSCM<?, ?> scm)) {
+            return List.of();
+        }
+        Set<String> out = new LinkedHashSet<>();
+        try {
+            for (ChangeLogSet<? extends ChangeLogSet.Entry> set : scm.getChangeSets()) {
+                for (ChangeLogSet.Entry e : set) {
+                    String id = e.getCommitId();
+                    if (id != null && !id.isBlank() && out.size() < MAX_COMMITS) {
+                        out.add(id.trim());
+                    }
+                }
+            }
+        } catch (RuntimeException e) {
+            LOGGER.log(Level.FINE, "CI stability: no changelog for " + run.getExternalizableId(), e);
+        }
+        return new ArrayList<>(out);
     }
 
     /** The SCM revision a multibranch run built (a commit, or PR head + target), when recorded. */
