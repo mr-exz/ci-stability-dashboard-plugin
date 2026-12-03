@@ -7,6 +7,8 @@ followed by the list of merged pull requests, and renames it here to the version
 
 ## Unreleased
 
+## 15.v2ce56c3587d6 (2026-12-03)
+
 - Pull request statistics on their own **Pull requests** tab, with a period: this week, this month, 7 days,
   2 weeks, 30 days, 3 months, 6 months, a year; KPIs compare with the period before. Up to a year of history;
   Bitbucket is read 365 days back by default (was 90).
