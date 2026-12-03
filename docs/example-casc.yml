@@ -7,7 +7,7 @@
 unclassified:
   ciStability:
     bitbucket:                                             # pull requests: repository and credentials of each project's Bitbucket source
-      lookbackDays: 90
+      lookbackDays: 365
       refreshMinutes: 15
     jira:                                                  # tasks: lead time from the issue's creation
       url: "https://jira.example.com"

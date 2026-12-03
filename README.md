@@ -47,7 +47,7 @@ for that period; *italic / faded* means a partial period (runs discarded before 
 
 ## Requirements
 
-- Jenkins 2.541.3 or newer.
+- Jenkins 2.541.1 or newer.
 - Pipeline jobs for stage data (through the Pipeline Stage View REST API); other jobs are recorded without
   stages.
 - Optional: [Configuration as Code](https://plugins.jenkins.io/configuration-as-code/), for the YAML export
@@ -162,7 +162,7 @@ Phases of a feature:
 | each next step | its wait and run in the chain | Jenkins |
 
 - The pull requests of the tracked multibranch projects are read every `refreshMinutes` (15), as far back as
-  `lookbackDays` (90); only changed ones are fetched in detail. *Recalculate* reads them again.
+  `lookbackDays` (365); only changed ones are fetched in detail. *Recalculate* reads them again.
 - The merge commit (merge, squash or fast-forward) is tied to the first run of the target branch whose revision
   or changelog has it, so builds that take several merges at once count for each of them.
 - A pull request's issues are those Bitbucket's Jira integration links to it; without it, the keys in the branch
@@ -170,10 +170,11 @@ Phases of a feature:
 - Lead time is from the first commit to the last step's success; *from task creation* starts at the task.
 - `jira:` is optional. Without it nothing else changes: the Backlog phase and the lead time from the task are
   empty, issue keys are shown as plain text, and the dashboard says what configuring Jira adds.
-- The dashboard shows, per flow: lead time, review, coding and branch lifetime KPIs; *where the time goes* (the
-  median of each phase over delivered features, per component); and every feature with its task, pull request,
-  status (*In review · 2d*, *At Verified · 40m*, *Failed at Verified*) and a timeline bar, searchable by task, pull
-  request, author, branch or component.
+- The dashboard has a **Pull requests** tab next to the builds: per flow, for a period (this week, this month, 7
+  days, 2 weeks, 30 days, 3 months, 6 months, a year, each compared with the one before): lead time, review,
+  coding and branch lifetime KPIs; *where the time goes* (the median of each phase over the delivered features,
+  per component); and every feature with its task, pull request, status (*In review · 2d*, *At Verified · 40m*,
+  *Failed at Verified*) and a timeline bar, searchable by task, pull request, author, branch or component.
 - Who can see a project on the dashboard sees its pull requests and the summaries of their Jira issues.
 
 ## Alerts

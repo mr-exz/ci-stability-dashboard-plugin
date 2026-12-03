@@ -7,6 +7,13 @@ followed by the list of merged pull requests, and renames it here to the version
 
 ## Unreleased
 
+- Pull request statistics on their own **Pull requests** tab, with a period: this week, this month, 7 days,
+  2 weeks, 30 days, 3 months, 6 months, a year; KPIs compare with the period before. Up to a year of history;
+  Bitbucket is read 365 days back by default (was 90).
+- Supports Jenkins 2.541.1 and newer (was 2.541.3): any 2.541 LTS.
+- A delivery flow may have one step (e.g. a component's main build): with `bitbucket:`, its features go task →
+  pull request → merged and built.
+
 ## 12.ve009de0d060e (2026-12-03)
 
 - Supports Jenkins 2.541.3 and newer (was 2.580.3): the plugin builds against the 2.541.x baseline, so it can

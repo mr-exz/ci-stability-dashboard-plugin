@@ -74,7 +74,7 @@ class ConfigurationAsCodeTest {
         assertTrue(c.tracks("promote-component"));
 
         // pull requests and tasks
-        assertEquals(90, c.getBitbucket().getLookbackDays());
+        assertEquals(365, c.getBitbucket().getLookbackDays());
         assertEquals(15, c.getBitbucket().getRefreshMinutes());
         assertNull(c.getBitbucket().getCredentialsId(), "the projects' own credentials");
         assertEquals("https://jira.example.com", c.getJira().getUrl());

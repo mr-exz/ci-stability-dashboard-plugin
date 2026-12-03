@@ -356,7 +356,7 @@ final class FlowModel {
             fj.put("kpi", kpi);
             fj.put("chains", recent);
             if (features != null) {
-                JSONObject fs = FeatureModel.compute(flow, runs, links, features, since, nowMs);
+                JSONObject fs = FeatureModel.compute(flow, runs, links, features, nowMs - FeatureModel.HISTORY, nowMs);
                 if (fs != null) {
                     fj.put("features", fs);
                 }

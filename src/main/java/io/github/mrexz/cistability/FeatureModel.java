@@ -9,7 +9,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
 import net.sf.json.JSONArray;
 import net.sf.json.JSONNull;
 import net.sf.json.JSONObject;
@@ -33,8 +32,11 @@ import net.sf.json.JSONObject;
  */
 final class FeatureModel {
 
-    static final int MAX_ITEMS = 300;
-    static final long WEEK = 7 * DashboardModel.DAY;
+    /** Features sent to the page: the newest ones of the last {@link #HISTORY}. */
+    static final int MAX_ITEMS = 3000;
+
+    /** How far back features are listed; the page filters them by period (this week ... a year). */
+    static final long HISTORY = 366 * DashboardModel.DAY;
     static final List<String> PRE_PHASES = List.of("Backlog", "Coding", "Review");
 
     private FeatureModel() {}
@@ -286,106 +288,12 @@ final class FeatureModel {
         o.put("phases", phaseNames);
         o.put("jira", data.jira());
 
-        JSONObject kpi = new JSONObject();
-        kpi.put("current", window(features, nowMs - WEEK, nowMs + 1));
-        kpi.put("previous", window(features, nowMs - 2 * WEEK, nowMs - WEEK));
-        kpi.put(
-                "open",
-                features.stream().filter(f -> "in_review".equals(f.status())).count());
-        o.put("kpi", kpi);
-
-        // where the time goes: median per phase over the delivered features, per row and all
-        Map<String, List<Feature>> byRow = new TreeMap<>();
-        for (Feature f : features) {
-            if ("delivered".equals(f.status())) {
-                byRow.computeIfAbsent(f.row(), k -> new ArrayList<>()).add(f);
-            }
-        }
-        JSONArray breakdown = new JSONArray();
-        List<Feature> all = new ArrayList<>();
-        byRow.values().forEach(all::addAll);
-        if (!all.isEmpty()) {
-            breakdown.add(breakdown("All", all, phaseNames.size()));
-            if (byRow.size() > 1) {
-                byRow.forEach((row, fs) -> breakdown.add(breakdown(row, fs, phaseNames.size())));
-            }
-        }
-        o.put("breakdown", breakdown);
-
         JSONArray items = new JSONArray();
         for (Feature f : features.subList(0, Math.min(MAX_ITEMS, features.size()))) {
             items.add(itemJson(flow, f));
         }
         o.put("items", items);
         return o;
-    }
-
-    private static JSONObject breakdown(String row, List<Feature> fs, int phases) {
-        JSONObject b = new JSONObject();
-        b.put("row", row);
-        b.put("n", fs.size());
-        JSONArray med = new JSONArray();
-        for (int k = 0; k < phases; k++) {
-            List<Long> v = new ArrayList<>();
-            for (Feature f : fs) {
-                Phase p = f.phases().get(k);
-                if (p != null) {
-                    v.add(p.ms());
-                }
-            }
-            v.sort(Comparator.naturalOrder());
-            med.add(v.isEmpty() ? JSONNull.getInstance() : (Object) DashboardModel.median(v));
-        }
-        b.put("median", med);
-        return b;
-    }
-
-    /** KPIs over the features merged in {@code [from, to)}. */
-    private static JSONObject window(List<Feature> features, long from, long to) {
-        List<Long> lead = new ArrayList<>();
-        List<Long> taskLead = new ArrayList<>();
-        List<Long> review = new ArrayList<>();
-        List<Long> coding = new ArrayList<>();
-        List<Long> life = new ArrayList<>();
-        int merged = 0;
-        int delivered = 0;
-        for (Feature f : features) {
-            Long c = f.pr().closedMs();
-            if (!f.merged() || c == null || c < from || c >= to) {
-                continue;
-            }
-            merged++;
-            if ("delivered".equals(f.status())) {
-                delivered++;
-            }
-            addIf(lead, f.leadMs());
-            addIf(taskLead, f.taskLeadMs());
-            addIf(review, f.reviewMs());
-            addIf(coding, f.codingMs());
-            addIf(life, f.branchLifeMs());
-        }
-        JSONObject o = new JSONObject();
-        o.put("merged", merged);
-        o.put("delivered", delivered);
-        put(o, "lead", lead);
-        put(o, "task_lead", taskLead);
-        put(o, "review", review);
-        put(o, "coding", coding);
-        put(o, "branch_life", life);
-        return o;
-    }
-
-    private static void addIf(List<Long> l, @CheckForNull Long v) {
-        if (v != null) {
-            l.add(v);
-        }
-    }
-
-    private static void put(JSONObject o, String p, List<Long> v) {
-        v.sort(Comparator.naturalOrder());
-        o.put(p + "_n", v.size());
-        o.put(p + "_median", v.isEmpty() ? JSONNull.getInstance() : (Object) DashboardModel.median(v));
-        o.put(p + "_p90", v.isEmpty() ? JSONNull.getInstance() : (Object) DashboardModel.p90(v));
     }
 
     private static JSONObject itemJson(Flow flow, Feature f) {
