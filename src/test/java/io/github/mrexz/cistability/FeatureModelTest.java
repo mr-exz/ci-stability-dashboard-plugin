@@ -157,7 +157,7 @@ class FeatureModelTest {
     }
 
     @Test
-    void featuresJsonHasKpisAndBreakdown() {
+    void featuresJsonHasWhatThePageComputesPeriodsFrom() {
         pr(1, "MERGED", 50, 40, 10L, "sha1");
         StatsStore.RunRow m = master(7, "sha1", 9, 30, "SUCCESS");
         verify(3, m, 8, 60, "SUCCESS");
@@ -167,14 +167,15 @@ class FeatureModelTest {
                 FeatureModel.compute(FLOW, runs, links, new FeatureModel.Data(prs, issues, commits, false), 0, NOW);
         assertNotNull(o);
         assertEquals(List.of("Backlog", "Coding", "Review", "Merged & built", "Verified"), o.getJSONArray("phases"));
-        JSONObject cur = o.getJSONObject("kpi").getJSONObject("current");
-        assertEquals(1, cur.getInt("merged"));
-        assertEquals(1, cur.getInt("delivered"));
-        assertEquals(43 * HOUR, cur.getLong("lead_median"));
-        assertEquals(30 * HOUR, cur.getLong("review_median"));
-        assertEquals(1, o.getJSONObject("kpi").getInt("open"));
-        assertEquals("All", o.getJSONArray("breakdown").getJSONObject(0).getString("row"));
         assertEquals(2, o.getJSONArray("items").size());
+        JSONObject open = o.getJSONArray("items").getJSONObject(0); // newest activity first
+        assertEquals("in_review", open.getString("status"));
+        JSONObject merged = o.getJSONArray("items").getJSONObject(1);
+        assertEquals("delivered", merged.getString("status"));
+        assertEquals(43 * HOUR, merged.getLong("lead_ms"));
+        assertEquals(NOW - 10 * HOUR, merged.getJSONObject("pr").getLong("closed_ms"));
+        assertEquals(NOW - 50 * HOUR, merged.getJSONObject("pr").getLong("first_commit_ms"));
+        assertEquals(30 * HOUR, merged.getJSONArray("phases").getJSONObject(2).getLong("ms"), "review");
         assertNull(FeatureModel.compute(
                 FLOW, runs, links, new FeatureModel.Data(List.of(), issues, commits, false), 0, NOW));
     }

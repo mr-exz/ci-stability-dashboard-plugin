@@ -29,7 +29,7 @@ import org.kohsuke.stapler.verb.POST;
  */
 public class BitbucketSource extends AbstractDescribableImpl<BitbucketSource> {
 
-    static final int DEFAULT_LOOKBACK_DAYS = 90;
+    static final int DEFAULT_LOOKBACK_DAYS = 365;
     static final int DEFAULT_REFRESH_MINUTES = 15;
 
     private String credentialsId;

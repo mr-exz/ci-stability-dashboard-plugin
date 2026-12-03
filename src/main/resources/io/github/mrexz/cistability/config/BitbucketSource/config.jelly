@@ -6,7 +6,7 @@
   </f:entry>
   <f:entry title="Look back (days)" field="lookbackDays"
            description="Pull requests created this many days back are read; older ones already stored are kept.">
-    <f:number default="90" min="1"/>
+    <f:number default="365" min="1"/>
   </f:entry>
   <f:entry title="Refresh (minutes)" field="refreshMinutes" description="How often the pull requests are read again.">
     <f:number default="15" min="1"/>

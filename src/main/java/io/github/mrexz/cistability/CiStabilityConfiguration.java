@@ -195,8 +195,9 @@ public class CiStabilityConfiguration extends GlobalConfiguration {
                             sc.getBranches() == null ? null : Pattern.compile(sc.getBranches()),
                             sc.linkKinds()));
                 }
-                if (steps.size() < 2) {
-                    LOGGER.log(Level.WARNING, "CI stability: flow ''{0}'' needs two steps or more", fc.getName());
+                if (steps.isEmpty()) {
+                    // one step is enough: with pull requests, a feature goes task -> PR -> merged & built
+                    LOGGER.log(Level.WARNING, "CI stability: flow ''{0}'' needs a step", fc.getName());
                     continue;
                 }
                 String id = slug(fc.getName());
