@@ -37,6 +37,7 @@ final class FeatureModel {
 
     /** How far back features are listed; the page filters them by period (this week ... a year). */
     static final long HISTORY = 366 * DashboardModel.DAY;
+
     static final List<String> PRE_PHASES = List.of("Backlog", "Coding", "Review");
 
     private FeatureModel() {}
