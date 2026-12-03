@@ -7,6 +7,15 @@ followed by the list of merged pull requests, and renames it here to the version
 
 ## Unreleased
 
+- Supports Jenkins 2.541.3 and newer (was 2.580.3): the plugin builds against the 2.541.x baseline, so it can
+  be installed on the 2.541 LTS line and its matching plugin versions.
+- Delivery flows follow **features**: pull requests from Bitbucket Server / Data Center (`bitbucket:`) and their
+  Jira issues (`jira:`, optional), phases *Backlog → Coding → Review →* the flow's steps.
+  - Lead time from the first commit and from the task's creation; review time, coding time, branch lifetime.
+  - *Where the time goes*: the median of each phase per component.
+  - A searchable list of features with task, pull request, status and a timeline bar.
+  - Branch runs record their changelog commits, to tie a merge (merge, squash, fast-forward) to its first build.
+
 ## 10.v4b_71d3fd5553 (2026-12-01)
 
 - New connection type **HTTP POST** (`http`) for any service that takes `POST {"text": "…"}`: a relay or proxy in

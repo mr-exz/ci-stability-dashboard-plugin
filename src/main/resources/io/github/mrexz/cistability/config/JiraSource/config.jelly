@@ -1,0 +1,14 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
+  <f:entry title="Jira URL" field="url" description="The Jira base URL, e.g. https://jira.example.com">
+    <f:textbox/>
+  </f:entry>
+  <f:entry title="Credentials" field="credentialsId"
+           description="Username with password (Basic) or Secret text (personal access token, sent as Bearer).">
+    <f:select/>
+  </f:entry>
+  <f:entry title="Issue key regex" field="keyPattern"
+           description="Used when Bitbucket links no issue to a pull request: keys in its branch name, title and commit messages. Narrow it to your projects, e.g. \b(OBJECT|TDC)-\d+\b">
+    <f:textbox default="\b[A-Z][A-Z0-9_]+-[1-9][0-9]*\b"/>
+  </f:entry>
+</j:jelly>

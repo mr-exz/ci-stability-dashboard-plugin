@@ -254,6 +254,18 @@ final class FlowModel {
             @NonNull List<Flow> flows,
             long nowMs,
             @NonNull DashboardModel.Schedule schedule) {
+        return compute(runs, links, flows, nowMs, schedule, null);
+    }
+
+    /** The flows; with {@code features} (pull requests, issues), each flow also has its features. */
+    @NonNull
+    static JSONArray compute(
+            @NonNull List<StatsStore.RunRow> runs,
+            @NonNull List<StatsStore.LinkRow> links,
+            @NonNull List<Flow> flows,
+            long nowMs,
+            @NonNull DashboardModel.Schedule schedule,
+            @CheckForNull FeatureModel.Data features) {
         List<DashboardModel.Column> cols = schedule.columns(nowMs);
         long since = Math.min(cols.get(0).startMs(), nowMs - 14 * DashboardModel.DAY);
         JSONArray out = new JSONArray();
@@ -343,6 +355,12 @@ final class FlowModel {
             fj.put("total", totalJson);
             fj.put("kpi", kpi);
             fj.put("chains", recent);
+            if (features != null) {
+                JSONObject fs = FeatureModel.compute(flow, runs, links, features, since, nowMs);
+                if (fs != null) {
+                    fj.put("features", fs);
+                }
+            }
             out.add(fj);
         }
         return out;
