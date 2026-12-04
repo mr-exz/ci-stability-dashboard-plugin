@@ -119,7 +119,15 @@ public final class StatsStore {
                 + " created_ms INTEGER NOT NULL,"
                 + " url TEXT,"
                 + " fetched_ms INTEGER NOT NULL)",
+        // the build queue, sampled every minute: how many builds waited, the longest wait
+        "CREATE TABLE IF NOT EXISTS queue_samples ("
+                + " at_ms INTEGER NOT NULL PRIMARY KEY,"
+                + " length INTEGER NOT NULL,"
+                + " longest_ms INTEGER NOT NULL)",
     };
+
+    /** Queue samples older than this are deleted. */
+    static final long QUEUE_KEEP_MS = 400 * 24 * 3600_000L;
 
     private static StatsStore instance;
 
@@ -526,6 +534,10 @@ public final class StatsStore {
                 if (srcHasTable(c, "issues")) {
                     st.executeUpdate("INSERT OR REPLACE INTO main.issues SELECT * FROM src.issues");
                 }
+                if (srcHasTable(c, "queue_samples")) { // the local copy of a production queue history
+                    st.executeUpdate("INSERT OR IGNORE INTO main.queue_samples(at_ms,length,longest_ms)"
+                            + " SELECT at_ms,length,longest_ms FROM src.queue_samples");
+                }
                 if (srcHasTable(c, "stages")) { // exports made before stages were recorded have none
                     st.executeUpdate("DELETE FROM main.stages WHERE (job, number) IN"
                             + " (SELECT DISTINCT job, number FROM src.stages)");
@@ -843,6 +855,78 @@ public final class StatsStore {
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next() && rs.getInt(1) > 0;
             }
+        }
+    }
+
+    /** One minute of the build queue: builds waiting, and how long the longest of them had waited. */
+    public record QueueSample(long atMs, int length, long longestMs) {}
+
+    /** Store a sample; samples older than {@link #QUEUE_KEEP_MS} go. */
+    public synchronized void addQueueSample(@NonNull QueueSample q) throws SQLException {
+        Connection c = connection();
+        try (PreparedStatement ps =
+                c.prepareStatement("INSERT OR REPLACE INTO queue_samples(at_ms,length,longest_ms) VALUES (?,?,?)")) {
+            ps.setLong(1, q.atMs());
+            ps.setInt(2, q.length());
+            ps.setLong(3, q.longestMs());
+            ps.executeUpdate();
+        }
+        try (PreparedStatement ps = c.prepareStatement("DELETE FROM queue_samples WHERE at_ms < ?")) {
+            ps.setLong(1, q.atMs() - QUEUE_KEEP_MS);
+            ps.executeUpdate();
+        }
+    }
+
+    /**
+     * The samples in {@code [from, to)} in buckets of {@code bucketMs} (aligned to UTC multiples), oldest first.
+     * {@code overLength} / {@code overWaitMs}: count the samples above them (minutes over a threshold).
+     */
+    @NonNull
+    public synchronized List<QueueBucket> queueBuckets(
+            long from, long to, long bucketMs, int overLength, long overWaitMs) throws SQLException {
+        List<QueueBucket> out = new ArrayList<>();
+        try (PreparedStatement ps = connection()
+                .prepareStatement("SELECT (at_ms / ?) * ? AS b, COUNT(*), MAX(length), AVG(length), MAX(longest_ms),"
+                        + " SUM(CASE WHEN length > ? THEN 1 ELSE 0 END),"
+                        + " SUM(CASE WHEN longest_ms > ? THEN 1 ELSE 0 END)"
+                        + " FROM queue_samples WHERE at_ms >= ? AND at_ms < ? GROUP BY b ORDER BY b")) {
+            ps.setLong(1, bucketMs);
+            ps.setLong(2, bucketMs);
+            ps.setInt(3, overLength);
+            ps.setLong(4, overWaitMs);
+            ps.setLong(5, from);
+            ps.setLong(6, to);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    out.add(new QueueBucket(
+                            rs.getLong(1),
+                            rs.getInt(2),
+                            rs.getInt(3),
+                            rs.getDouble(4),
+                            rs.getLong(5),
+                            rs.getInt(6),
+                            rs.getInt(7)));
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Queue samples aggregated over a bucket.
+     *
+     * @param samples how many minutes were sampled
+     * @param overLength samples with more builds waiting than the threshold asked for
+     * @param overWait samples with a longer wait than the threshold asked for
+     */
+    public record QueueBucket(
+            long startMs, int samples, int maxLength, double avgLength, long maxWaitMs, int overLength, int overWait) {}
+
+    /** The oldest queue sample, or 0 without any. */
+    public synchronized long firstQueueSample() throws SQLException {
+        try (Statement st = connection().createStatement();
+                ResultSet rs = st.executeQuery("SELECT MIN(at_ms) FROM queue_samples")) {
+            return rs.next() ? rs.getLong(1) : 0;
         }
     }
 

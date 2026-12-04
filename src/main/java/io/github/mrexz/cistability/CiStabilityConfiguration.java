@@ -10,6 +10,7 @@ import io.github.mrexz.cistability.config.FlowConfig;
 import io.github.mrexz.cistability.config.FlowStepConfig;
 import io.github.mrexz.cistability.config.JiraSource;
 import io.github.mrexz.cistability.config.LaneConfig;
+import io.github.mrexz.cistability.config.QueueAlerts;
 import io.github.mrexz.cistability.config.ViewConfig;
 import io.github.mrexz.cistability.notify.Notifier;
 import java.util.ArrayList;
@@ -43,6 +44,7 @@ public class CiStabilityConfiguration extends GlobalConfiguration {
     private List<FlowConfig> flows = new ArrayList<>();
     private BitbucketSource bitbucket;
     private JiraSource jira;
+    private QueueAlerts queue;
 
     /** The views as the runtime model; rebuilt on change. */
     @CheckForNull
@@ -81,6 +83,7 @@ public class CiStabilityConfiguration extends GlobalConfiguration {
         flows = new ArrayList<>();
         bitbucket = null; // an unchecked optional block sends no key
         jira = null;
+        queue = null;
         req.bindJSON(this, json);
         changed();
         return true;
@@ -156,6 +159,18 @@ public class CiStabilityConfiguration extends GlobalConfiguration {
     @DataBoundSetter
     public void setJira(JiraSource jira) {
         this.jira = jira != null && jira.getUrl() != null ? jira : null;
+        changed();
+    }
+
+    /** Alerts on the build queue (length, wait); null: off. */
+    @CheckForNull
+    public QueueAlerts getQueue() {
+        return queue;
+    }
+
+    @DataBoundSetter
+    public void setQueue(QueueAlerts queue) {
+        this.queue = queue;
         changed();
     }
 

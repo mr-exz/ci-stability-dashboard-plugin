@@ -213,7 +213,7 @@ public class CiStabilityAction implements RootAction {
         }
         List<StatsStore.AlertState> alerts = new ArrayList<>();
         for (StatsStore.AlertState a : store.alerts().values()) {
-            if (seen.computeIfAbsent(a.project(), CiStabilityAction::visible)) {
+            if (a.project().isEmpty() || seen.computeIfAbsent(a.project(), CiStabilityAction::visible)) {
                 alerts.add(a);
             }
         }
@@ -238,7 +238,8 @@ public class CiStabilityAction implements RootAction {
         model.put("import", importStatus());
         JSONArray alerts = new JSONArray();
         for (StatsStore.AlertState a : store.alerts().values()) {
-            if (!seen.computeIfAbsent(a.project(), CiStabilityAction::visible)) {
+            // the build queue alerts (no project) are for everyone who sees the dashboard, like Jenkins' queue
+            if (!a.project().isEmpty() && !seen.computeIfAbsent(a.project(), CiStabilityAction::visible)) {
                 continue;
             }
             JSONObject o = new JSONObject();
@@ -269,6 +270,7 @@ public class CiStabilityAction implements RootAction {
         }
         model.put("flows", FlowModel.compute(runs, store.allLinks(), cfg.flows(), nowMs, schedule, features));
         model.put("sources", PullRequestSync.get().status());
+        model.put("queue", QueueModel.compute(store, schedule, nowMs, cfg.getQueue()));
         if (isAdmin()) {
             model.put("log", ActivityLog.json());
         }

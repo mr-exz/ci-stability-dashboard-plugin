@@ -81,7 +81,7 @@ final class JobModel {
 
             JSONObject lj = DashboardModel.laneJson(lane);
             lj.put("cells", DashboardModel.cellsJson(DashboardModel.cells(laneRuns, cols), states));
-            lj.put("kpi", DashboardModel.kpi(laneRuns, nowMs));
+            lj.put("kpi", DashboardModel.kpi(laneRuns, nowMs, schedule));
             lj.put("branches", branches(laneRuns));
             lj.put("stages", stageTrends(laneRuns, stagesByRun, cols, states));
             lj.put("runs", runList(laneRuns, stagesByRun, windowStart));
@@ -91,6 +91,7 @@ final class JobModel {
         JSONObject out = new JSONObject();
         out.put("generated_ms", nowMs);
         out.put("schedule", schedule.key);
+        out.put("period", schedule.json(nowMs));
         out.put("project", project);
         out.put("row", row);
         out.put("view", view.id());

@@ -1,0 +1,126 @@
+package io.github.mrexz.cistability.config;
+
+import edu.umd.cs.findbugs.annotations.CheckForNull;
+import edu.umd.cs.findbugs.annotations.NonNull;
+import hudson.Extension;
+import hudson.Util;
+import hudson.model.AbstractDescribableImpl;
+import hudson.model.Descriptor;
+import hudson.util.FormValidation;
+import io.github.mrexz.cistability.alert.QueueLengthRule;
+import io.github.mrexz.cistability.alert.QueueWaitRule;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
+import org.kohsuke.stapler.DataBoundConstructor;
+import org.kohsuke.stapler.DataBoundSetter;
+import org.kohsuke.stapler.QueryParameter;
+
+/**
+ * Alerts on the Jenkins build queue (JCasC {@code ciStability: queue:}): too many builds waiting, or a build waiting
+ * too long. Checked every minute; a message goes to {@link #getNotify()} when the level changes, as for the other
+ * alerts.
+ */
+public class QueueAlerts extends AbstractDescribableImpl<QueueAlerts> {
+
+    private QueueLengthRule length = new QueueLengthRule();
+    private QueueWaitRule wait = new QueueWaitRule();
+
+    @CheckForNull
+    private String jobs;
+
+    private List<NotifyTarget> notify = new ArrayList<>();
+
+    @DataBoundConstructor
+    public QueueAlerts() {}
+
+    protected Object readResolve() {
+        if (length == null) {
+            length = new QueueLengthRule();
+        }
+        if (wait == null) {
+            wait = new QueueWaitRule();
+        }
+        if (notify == null) {
+            notify = new ArrayList<>();
+        }
+        return this;
+    }
+
+    @NonNull
+    public QueueLengthRule getLength() {
+        return length;
+    }
+
+    @DataBoundSetter
+    public void setLength(QueueLengthRule length) {
+        this.length = length == null ? new QueueLengthRule() : length;
+    }
+
+    @NonNull
+    public QueueWaitRule getWait() {
+        return wait;
+    }
+
+    @DataBoundSetter
+    public void setWait(QueueWaitRule wait) {
+        this.wait = wait == null ? new QueueWaitRule() : wait;
+    }
+
+    /** Regex on the job full name of a queued build; empty: every queued item. */
+    @CheckForNull
+    public String getJobs() {
+        return jobs;
+    }
+
+    @DataBoundSetter
+    public void setJobs(String jobs) {
+        this.jobs = Util.fixEmptyAndTrim(jobs);
+    }
+
+    /** The jobs filter; null when there is none, or it is not a valid regex (then everything counts). */
+    @CheckForNull
+    public Pattern jobsPattern() {
+        String j = jobs;
+        if (j == null) {
+            return null;
+        }
+        try {
+            return Pattern.compile(j);
+        } catch (PatternSyntaxException e) {
+            return null;
+        }
+    }
+
+    @NonNull
+    public List<NotifyTarget> getNotify() {
+        return notify;
+    }
+
+    @DataBoundSetter
+    public void setNotify(List<NotifyTarget> notify) {
+        this.notify = notify == null ? new ArrayList<>() : new ArrayList<>(notify);
+    }
+
+    @Extension
+    public static class DescriptorImpl extends Descriptor<QueueAlerts> {
+        @NonNull
+        @Override
+        public String getDisplayName() {
+            return "Build queue alerts";
+        }
+
+        public FormValidation doCheckJobs(@QueryParameter String value) {
+            if (Util.fixEmptyAndTrim(value) == null) {
+                return FormValidation.ok();
+            }
+            try {
+                Pattern.compile(value.trim());
+                return FormValidation.ok();
+            } catch (PatternSyntaxException e) {
+                return FormValidation.error("Not a valid regex: " + e.getDescription());
+            }
+        }
+    }
+}

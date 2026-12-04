@@ -4,6 +4,7 @@
     <l:header>
       <st:adjunct includes="io.jenkins.plugins.echarts"/>
       <link rel="stylesheet" href="${resURL}/plugin/ci-stability-dashboard/css/dashboard.css" type="text/css"/>
+      <script src="${resURL}/plugin/ci-stability-dashboard/js/common.js" type="text/javascript"/>
       <script src="${resURL}/plugin/ci-stability-dashboard/js/job.js" type="text/javascript"/>
     </l:header>
     <l:main-panel>

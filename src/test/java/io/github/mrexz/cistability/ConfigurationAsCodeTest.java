@@ -81,6 +81,12 @@ class ConfigurationAsCodeTest {
         assertEquals("jira-token", c.getJira().getCredentialsId());
         assertTrue(c.getJira().keyRegex().matcher("fix ACME-12 now").find());
         assertFalse(c.getJira().keyRegex().matcher("UTF-8").find());
+        assertEquals(10, c.getQueue().getLength().getWarning());
+        assertEquals(30, c.getQueue().getLength().getCritical());
+        assertEquals(5, c.getQueue().getWait().getWarningMinutes());
+        assertEquals(15, c.getQueue().getWait().getCriticalMinutes());
+        assertNull(c.getQueue().getJobs());
+        assertEquals("acme-mattermost", c.getQueue().getNotify().get(0).getConnection());
     }
 
     @Test

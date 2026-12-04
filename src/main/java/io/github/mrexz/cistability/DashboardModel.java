@@ -52,33 +52,68 @@ final class DashboardModel {
      * a day would look like a jump). {@code stats.json?schedule=days|weeks}.
      */
     enum Schedule {
-        /** One column per day (UTC), the last 30 days up to today; KPIs: the last 7 days (the job page). */
-        DAYS("days", 30, 7),
-        /** One column per week (Monday, UTC), the last 26 weeks up to the current one; KPIs: the last 7 days. */
-        WEEKS("weeks", 26, 7),
-        /** Weeks, then the days from the Monday of a week ago (a compact overview); tests. */
-        MIXED("mixed", 13, 7),
-        // the dashboard's periods: columns cover the period, KPIs compare it with the period before
+        // The periods of every page (overview, pull requests, job page): the only place they are defined. The
+        // pages get them, with labels and the KPI window, as "period" in their JSON (periodJson).
         /** This week (from Monday, UTC): daily columns. */
-        THIS_WEEK("week", 0, 0),
+        THIS_WEEK("week", 0, 0, "This week", "the week before"),
         /** This month (from the 1st, UTC): daily columns. */
-        THIS_MONTH("month", 0, 0),
-        LAST_7("7d", 7, 7),
-        LAST_14("14d", 14, 14),
-        LAST_30("30d", 30, 30),
+        THIS_MONTH("month", 0, 0, "This month", "the month before"),
+        LAST_7("7d", 7, 7, "7 days", "the 7 days before"),
+        LAST_14("14d", 14, 14, "2 weeks", "the 2 weeks before"),
+        LAST_30("30d", 30, 30, "30 days", "the 30 days before"),
         /** Weekly columns from here on. */
-        LAST_90("90d", 13, 90),
-        LAST_180("180d", 26, 180),
-        LAST_365("365d", 52, 365);
+        LAST_90("90d", 13, 90, "3 months", "the 3 months before"),
+        LAST_180("180d", 26, 180, "6 months", "the 6 months before"),
+        LAST_365("365d", 52, 365, "1 year", "the year before"),
+        /** Tests only (not offered on the pages): weeks, then the days from the Monday of a week ago. */
+        MIXED("mixed", 13, 7, null, "the 7 days before");
+
+        /** When a request names no period, or an unknown one. */
+        static final Schedule DEFAULT = LAST_7;
 
         final String key;
         final int count;
         final int windowDays;
 
-        Schedule(String key, int count, int windowDays) {
+        @CheckForNull
+        final String label;
+
+        final String before;
+
+        Schedule(String key, int count, int windowDays, @CheckForNull String label, String before) {
             this.key = key;
             this.count = count;
             this.windowDays = windowDays;
+            this.label = label;
+            this.before = before;
+        }
+
+        /**
+         * For the pages: this period ({@code key}, {@code label}, {@code before}, its KPI window {@code from},
+         * {@code to}, {@code prev_from}, {@code prev_to}) and the periods to choose from ({@code options}).
+         */
+        @NonNull
+        JSONObject json(long nowMs) {
+            Window w = window(nowMs);
+            JSONObject o = new JSONObject();
+            o.put("key", key);
+            o.put("label", label == null ? key : label);
+            o.put("before", before);
+            o.put("from", w.from());
+            o.put("to", w.to());
+            o.put("prev_from", w.prevFrom());
+            o.put("prev_to", w.prevTo());
+            JSONArray options = new JSONArray();
+            for (Schedule s : values()) {
+                if (s.label != null) {
+                    JSONObject x = new JSONObject();
+                    x.put("key", s.key);
+                    x.put("label", s.label);
+                    options.add(x);
+                }
+            }
+            o.put("options", options);
+            return o;
         }
 
         /** The KPI window: {@code [from, to)} and the period before it, {@code [prevFrom, prevTo)}. */
@@ -122,24 +157,12 @@ final class DashboardModel {
                         cols.add(new Column(w, w + WEEK, false));
                     }
                 }
-                case DAYS -> {
-                    long today = dayStart(nowMs);
-                    for (long d = today - DAY * (count - 1); d <= today; d += DAY) {
-                        cols.add(new Column(d, d + DAY, true));
-                    }
-                }
-                case WEEKS -> {
-                    long week = monday(nowMs);
-                    for (long w = week - WEEK * (count - 1); w <= week; w += WEEK) {
-                        cols.add(new Column(w, w + WEEK, false));
-                    }
-                }
                 default -> cols.addAll(DashboardModel.columns(nowMs, count));
             }
             return cols;
         }
 
-        /** The schedule a request names; days when it names none (or an unknown one). */
+        /** The period a request names; {@link #DEFAULT} when it names none (or an unknown one). */
         @NonNull
         static Schedule of(@CheckForNull String key) {
             for (Schedule s : values()) {
@@ -147,7 +170,7 @@ final class DashboardModel {
                     return s;
                 }
             }
-            return DAYS;
+            return DEFAULT;
         }
     }
 
@@ -466,12 +489,6 @@ final class DashboardModel {
         return acc;
     }
 
-    /** KPI tiles: the last 7 days against the 7 before. */
-    @NonNull
-    static JSONObject kpi(@NonNull List<StatsStore.RunRow> laneRuns, long nowMs) {
-        return kpi(laneRuns, nowMs, Schedule.DAYS);
-    }
-
     /** KPI tiles: the schedule's period against the one before. */
     @NonNull
     static JSONObject kpi(@NonNull List<StatsStore.RunRow> laneRuns, long nowMs, @NonNull Schedule schedule) {
@@ -610,6 +627,7 @@ final class DashboardModel {
         JSONObject out = new JSONObject();
         out.put("generated_ms", nowMs);
         out.put("schedule", schedule.key);
+        out.put("period", schedule.json(nowMs));
         out.put("columns", columnsJson(cols));
         out.put("sections", sectionsJson);
         return out;

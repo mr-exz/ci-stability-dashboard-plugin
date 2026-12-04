@@ -4,8 +4,13 @@ import edu.umd.cs.findbugs.annotations.NonNull;
 import hudson.Extension;
 import hudson.ExtensionList;
 import hudson.model.AsyncPeriodicWork;
+import hudson.model.Item;
+import hudson.model.Queue;
 import hudson.model.TaskListener;
+import hudson.security.ACL;
+import hudson.security.ACLContext;
 import io.github.mrexz.cistability.config.NotifyTarget;
+import io.github.mrexz.cistability.config.QueueAlerts;
 import io.github.mrexz.cistability.notify.Notification;
 import io.github.mrexz.cistability.notify.Notifier;
 import java.io.IOException;
@@ -86,8 +91,55 @@ public class AlertService {
         Map<String, StatsStore.AlertState> active = store.alerts();
         boolean baseline = store.meta(BASELINE) == null;
 
-        List<Sent> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
+        List<Sent> out = apply(store, active, findings, nowMs, seen);
+        // alerts of a rule turned off, of a lane no longer watched, or of a job no view tracks: gone silently
+        for (StatsStore.AlertState a : active.values()) {
+            if (seen.contains(a.key()) || AlertEngine.isQueue(a.key())) {
+                continue; // queue alerts: evaluateQueue
+            }
+            String flowId = AlertEngine.flowId(a.key());
+            if (flowId != null) {
+                Flow flow = flow(flows, flowId);
+                if (flow == null || !flow.leadTime().isEnabled()) {
+                    store.deleteAlert(a.key());
+                }
+                continue;
+            }
+            Section view = Section.of(sections, a.project());
+            if (view == null
+                    || !view.alerts().enabled(a.rule())
+                    || !view.alerts().lanes().contains(a.lane())) {
+                store.deleteAlert(a.key());
+            }
+        }
+        if (baseline) {
+            store.putMeta(BASELINE, Long.toString(nowMs));
+            LOGGER.log(
+                    Level.INFO,
+                    "CI stability: alert baseline recorded ({0} active), nothing sent",
+                    store.alerts().size());
+            ActivityLog.info(
+                    "alerts", "first evaluation: " + store.alerts().size() + " active, recorded without sending");
+            return List.of();
+        }
+        List<Notification> sent = new ArrayList<>();
+        for (Sent s : out) {
+            send(cfg, targets(s.key(), s.project(), sections, flows), s.notification());
+            sent.add(s.notification());
+        }
+        return sent;
+    }
+
+    /** Stores the new states of the findings; returns the notifications of the changed ones. */
+    private static List<Sent> apply(
+            StatsStore store,
+            Map<String, StatsStore.AlertState> active,
+            List<AlertEngine.Finding> findings,
+            long nowMs,
+            Set<String> seen)
+            throws SQLException {
+        List<Sent> out = new ArrayList<>();
         for (AlertEngine.Finding f : findings) {
             seen.add(f.key());
             StatsStore.AlertState old = active.get(f.key());
@@ -124,39 +176,39 @@ public class AlertService {
                         f.key(), f.project(), notification(Notification.Kind.valueOf(newLevel), oldLevel, f, since)));
             }
         }
-        // alerts of a rule turned off, of a lane no longer watched, or of a job no view tracks: gone silently
-        for (StatsStore.AlertState a : active.values()) {
-            if (seen.contains(a.key())) {
-                continue;
-            }
-            String flowId = AlertEngine.flowId(a.key());
-            if (flowId != null) {
-                Flow flow = flow(flows, flowId);
-                if (flow == null || !flow.leadTime().isEnabled()) {
+        return out;
+    }
+
+    /**
+     * The build queue alerts, every minute ({@link QueueWatch}): no history, so no baseline either. With the queue
+     * alerts off, their states are cleared silently.
+     */
+    @NonNull
+    synchronized List<Notification> evaluateQueue(long nowMs, @NonNull List<AlertEngine.Queued> items)
+            throws SQLException {
+        CiStabilityConfiguration cfg = CiStabilityConfiguration.get();
+        StatsStore store = StatsStore.get();
+        Map<String, StatsStore.AlertState> active = store.alerts();
+        QueueAlerts q = cfg.getQueue();
+        if (q == null) {
+            for (StatsStore.AlertState a : active.values()) {
+                if (AlertEngine.isQueue(a.key())) {
                     store.deleteAlert(a.key());
                 }
-                continue;
             }
-            Section view = Section.of(sections, a.project());
-            if (view == null
-                    || !view.alerts().enabled(a.rule())
-                    || !view.alerts().lanes().contains(a.lane())) {
-                store.deleteAlert(a.key());
-            }
-        }
-        if (baseline) {
-            store.putMeta(BASELINE, Long.toString(nowMs));
-            LOGGER.log(
-                    Level.INFO,
-                    "CI stability: alert baseline recorded ({0} active), nothing sent",
-                    store.alerts().size());
-            ActivityLog.info(
-                    "alerts", "first evaluation: " + store.alerts().size() + " active, recorded without sending");
             return List.of();
+        }
+        List<AlertEngine.Finding> findings = AlertEngine.evaluateQueue(items, q, nowMs);
+        Set<String> seen = new HashSet<>();
+        List<Sent> out = apply(store, active, findings, nowMs, seen);
+        for (StatsStore.AlertState a : active.values()) {
+            if (AlertEngine.isQueue(a.key()) && !seen.contains(a.key())) {
+                store.deleteAlert(a.key()); // a rule turned off
+            }
         }
         List<Notification> sent = new ArrayList<>();
         for (Sent s : out) {
-            send(cfg, targets(s.key(), s.project(), sections, flows), s.notification());
+            send(cfg, q.getNotify(), s.notification());
             sent.add(s.notification());
         }
         return sent;
@@ -195,8 +247,15 @@ public class AlertService {
                             .replaceAll(":\\d\\d(\\.\\d+)?Z$", " UTC")
                     + ")";
         }
-        String url = AlertEngine.LEAD_TIME.equals(f.rule()) ? dashboardUrl() : jobPageUrl(f.project());
+        String url = AlertEngine.LEAD_TIME.equals(f.rule())
+                ? dashboardUrl()
+                : AlertEngine.isQueue(f.key()) ? queueUrl() : jobPageUrl(f.project());
         return new Notification(kind, previous, subject, detail, url);
+    }
+
+    /** Jenkins' own page shows the build queue. */
+    private static String queueUrl() {
+        return Jenkins.get().getRootUrl();
     }
 
     private static String dashboardUrl() {
@@ -231,6 +290,72 @@ public class AlertService {
                 Thread.currentThread().interrupt();
                 return;
             }
+        }
+    }
+
+    /** Every minute: a sample of the build queue (the Queue tab), and the queue alerts when configured. */
+    @Extension
+    public static class QueueWatch extends AsyncPeriodicWork {
+
+        public QueueWatch() {
+            super("CI Stability queue alerts");
+        }
+
+        @Override
+        public long getRecurrencePeriod() {
+            return MIN;
+        }
+
+        @Override
+        protected void execute(TaskListener listener) {
+            long now = System.currentTimeMillis();
+            List<AlertEngine.Queued> items = queued();
+            try {
+                // the history for the Queue tab, always: the jobs filter of the queue alerts applies
+                QueueAlerts q = CiStabilityConfiguration.get().getQueue();
+                java.util.regex.Pattern jobs = q == null ? null : q.jobsPattern();
+                int n = 0;
+                long longest = 0;
+                for (AlertEngine.Queued i : items) {
+                    if (jobs == null || jobs.matcher(i.name()).matches()) {
+                        n++;
+                        longest = Math.max(longest, now - i.sinceMs());
+                    }
+                }
+                StatsStore.get().addQueueSample(new StatsStore.QueueSample(now - now % MIN, n, longest));
+                if (q == null && !hasQueueAlerts()) {
+                    return;
+                }
+                AlertService.get().evaluateQueue(now, items);
+            } catch (SQLException | RuntimeException e) {
+                LOGGER.log(Level.WARNING, "CI stability: queue alert evaluation failed", e);
+                ActivityLog.error("alerts", ActivityLog.withCause("queue evaluation failed", e));
+            }
+        }
+
+        private static boolean hasQueueAlerts() {
+            try {
+                return StatsStore.get().alerts().keySet().stream().anyMatch(AlertEngine::isQueue);
+            } catch (SQLException e) {
+                return false;
+            }
+        }
+
+        /** The queued builds (not those still in their quiet period), as the system sees them. */
+        static List<AlertEngine.Queued> queued() {
+            List<AlertEngine.Queued> out = new ArrayList<>();
+            try (ACLContext ctx = ACL.as2(ACL.SYSTEM2)) {
+                for (Queue.Item item : Jenkins.get().getQueue().getItems()) {
+                    if (item instanceof Queue.WaitingItem) {
+                        continue; // quiet period: not waiting for anything yet
+                    }
+                    Queue.Task owner = item.task.getOwnerTask();
+                    String name = owner instanceof Item i ? i.getFullName() : owner.getFullDisplayName();
+                    String why = item.getWhy();
+                    out.add(new AlertEngine.Queued(name, item.getInQueueSince(), why == null ? "" : why));
+                }
+            }
+            return out;
         }
     }
 

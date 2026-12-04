@@ -9,80 +9,11 @@
 
   var PAGE = 100; // runs shown per "show more"
 
-  // --- formatting (same rules as the overview) ---------------------------
-
-  function fmtInt(v) {
-    return v == null ? "–" : String(v);
-  }
-  function fmtPct(v) {
-    return v == null ? "–" : (v * 100).toFixed(v === 1 ? 0 : 1) + "%";
-  }
-  function fmtDur(ms) {
-    if (ms == null) return "–";
-    var s = Math.round(ms / 1000);
-    if (s < 60) return s + "s";
-    var m = Math.floor(s / 60);
-    if (m < 60) return m + "m " + pad(s % 60) + "s";
-    return Math.floor(m / 60) + "h " + pad(m % 60) + "m";
-  }
-  function pad(n) {
-    return (n < 10 ? "0" : "") + n;
-  }
-  function fmtTime(ms) {
-    if (ms == null) return "—";
-    return new Date(ms).toISOString().replace("T", " ").replace(/:\d\d\.\d+Z$/, " UTC");
-  }
-  var WEEKDAY = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
-  function colLabel(c) {
-    var md = c.start.slice(5);
-    if (!c.daily) return "W " + md;
-    return WEEKDAY[new Date(c.start + "T00:00:00Z").getUTCDay()] + " " + md;
-  }
-  function colTitle(c) {
-    return c.daily ? "Day " + c.start + " (UTC)" : "Week starting Monday " + c.start + " (UTC)";
-  }
-  function esc(s) {
-    return String(s).replace(/[&<>"']/g, function (ch) {
-      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch];
-    });
-  }
-
-  // --- DOM / prefs ------------------------------------------------------
-
-  function el(tag, cls, text) {
-    var e = document.createElement(tag);
-    if (cls) e.className = cls;
-    if (text != null) e.textContent = text;
-    return e;
-  }
-  function cssVar(name, fallback) {
-    var v = getComputedStyle(document.body).getPropertyValue(name);
-    return v && v.trim() ? v.trim() : fallback;
-  }
-  function loadPref(key, fallback) {
-    try {
-      return window.localStorage.getItem("ci-stability." + key) || fallback;
-    } catch (e) {
-      return fallback;
-    }
-  }
-  function savePref(key, value) {
-    try {
-      window.localStorage.setItem("ci-stability." + key, value);
-    } catch (e) {
-      /* not remembered */
-    }
-  }
-  function tabs(bar, items, current, label, onPick) {
-    bar.textContent = "";
-    items.forEach(function (it) {
-      var b = el("button", "jenkins-button jenkins-button--tertiary cis-tab", label(it));
-      b.type = "button";
-      if (it === current) b.classList.add("cis-tab--active");
-      b.addEventListener("click", function () { onPick(it); });
-      bar.appendChild(b);
-    });
-  }
+  // shared with the overview (common.js); the period is the overview's too
+  var C = window.CiStability;
+  var DAY = C.DAY, fmtInt = C.fmtInt, fmtPct = C.fmtPct, fmtDur = C.fmtDur, fmtTime = C.fmtTime;
+  var colLabel = C.colLabel, colTitle = C.colTitle, colRange = C.colRange, esc = C.esc, el = C.el;
+  var cssVar = C.cssVar, loadPref = C.loadPref, savePref = C.savePref, tabs = C.tabs;
 
   // --- Jenkins links ----------------------------------------------------
 
@@ -127,20 +58,6 @@
   }
 
   // --- charts -----------------------------------------------------------
-
-  /** Clicks anywhere in a chart's column: onPick(column index). */
-  function onColumnClick(c, onPick) {
-    if (!onPick) return;
-    c.getZr().on("click", function (e) {
-      var pt = [e.offsetX, e.offsetY];
-      if (!c.containPixel("grid", pt)) return;
-      var idx = c.convertFromPixel({ xAxisIndex: 0, yAxisIndex: 0 }, pt)[0];
-      if (idx != null && idx >= 0) onPick(Math.round(idx));
-    });
-    c.getZr().on("mousemove", function (e) {
-      c.getZr().setCursorStyle(c.containPixel("grid", [e.offsetX, e.offsetY]) ? "pointer" : "default");
-    });
-  }
 
   function chart(box, model, name, cells, metric, onPick) {
     var text = cssVar("--text-color", "#333");
@@ -192,19 +109,11 @@
         labelLayout: { hideOverlap: true },
       }],
     });
-    onColumnClick(c, onPick);
+    if (onPick) C.onColumnClick(c, onPick);
     return c;
   }
 
   // --- the runs of one period (a click on a chart) ------------------------
-
-  var DAY = 86400000;
-
-  /** [from, to) of a column (UTC). */
-  function colRange(c) {
-    var from = Date.parse(c.start + "T00:00:00Z");
-    return { from: from, to: from + (c.daily ? 1 : 7) * DAY };
-  }
 
   function runUrl(root, r) {
     return jobUrl(root, r.job) + r.number + "/";
@@ -299,31 +208,15 @@
 
   // --- blocks -----------------------------------------------------------
 
-  function kpiTile(label, cur, prev, fmt, betterLower, note) {
-    var tile = el("div", "cis-kpi");
-    tile.appendChild(el("div", "cis-kpi__label", label));
-    tile.appendChild(el("div", "cis-kpi__value", fmt(cur)));
-    var d = el("div", "cis-kpi__delta");
-    if (cur != null && prev != null && cur !== prev) {
-      var up = cur > prev;
-      d.textContent = (up ? "▲ " : "▼ ") + "from " + fmt(prev);
-      d.classList.add((betterLower ? !up : up) ? "cis-good" : "cis-bad");
-    } else {
-      d.textContent = prev == null ? "no data the 7 days before" : "same as the 7 days before";
-    }
-    tile.appendChild(d);
-    if (note) tile.appendChild(el("div", "cis-kpi__note", note));
-    return tile;
-  }
-
-  function kpis(lane) {
-    var c = lane.kpi.current, p = lane.kpi.previous;
+  /** KPI tiles: the period against the one before (the server's window, as on the overview). */
+  function kpis(model, lane) {
+    var c = lane.kpi.current, p = lane.kpi.previous, b = model.period.before;
     var box = el("div", "cis-kpis");
-    box.appendChild(kpiTile("Runs, 7 days", c.runs, p.runs, fmtInt, false));
-    box.appendChild(kpiTile("Success rate", c.rate, p.rate, fmtPct, false));
-    box.appendChild(kpiTile("Median", c.median, p.median, fmtDur, true, "n=" + c.n + " successful"));
-    box.appendChild(kpiTile("p90", c.p90, p.p90, fmtDur, true));
-    if (c.flaky != null) box.appendChild(kpiTile("Flaky revisions", c.flaky, p.flaky, fmtInt, true));
+    box.appendChild(C.kpiTile("Runs", c.runs, p.runs, fmtInt, false, model.period.label, b));
+    box.appendChild(C.kpiTile("Success rate", c.rate, p.rate, fmtPct, false, null, b));
+    box.appendChild(C.kpiTile("Median", c.median, p.median, fmtDur, true, "n=" + c.n + " successful", b));
+    box.appendChild(C.kpiTile("p90", c.p90, p.p90, fmtDur, true, null, b));
+    if (c.flaky != null) box.appendChild(C.kpiTile("Flaky revisions", c.flaky, p.flaky, fmtInt, true, null, b));
     return box;
   }
 
@@ -496,20 +389,7 @@
     head.appendChild(open);
     rootEl.appendChild(head);
     rootEl.appendChild(el("p", "cis-muted", model.project + " · updated " + fmtTime(model.generated_ms)));
-    var period = el("div", "cis-controls");
-    period.appendChild(el("span", "cis-muted", "Period:"));
-    var periodBar = el("div", "cis-tabs");
-    ["days", "weeks"].forEach(function (k) {
-      var b = el("button", "jenkins-button jenkins-button--tertiary cis-tab", k === "weeks" ? "Weeks (26)" : "Days (30)");
-      b.type = "button";
-      if ((model.schedule === "weeks" ? "weeks" : "days") === k) b.classList.add("cis-tab--active");
-      b.addEventListener("click", function () {
-        savePref("schedule", k);
-        load(rootEl, model.project, root);
-      });
-      periodBar.appendChild(b);
-    });
-    period.appendChild(periodBar);
+    var period = C.periodBar(model.period, function () { load(rootEl, model.project, root); });
     rootEl.appendChild(period);
 
     if (!model.lanes.length) {
@@ -548,7 +428,7 @@
       });
       var hasEcharts = typeof echarts !== "undefined";
 
-      body.appendChild(kpis(lane));
+      body.appendChild(kpis(model, lane));
 
       // runs over time
       body.appendChild(el("h2", null, "Runs"));
@@ -661,16 +541,8 @@
     }
   }
 
-  /** The time axis, shared with the overview: "days" (30) or "weeks" (26). */
-  function schedulePref() {
-    return loadPref("schedule", "days") === "weeks" ? "weeks" : "days";
-  }
-
   function load(rootEl, project, root) {
-    // opened from an overview chart at a period older than the 30 days: the 26 weeks list it
-    var from = +new URLSearchParams(location.hash.substring(1)).get("from");
-    var schedule = from && from < Date.now() - 29 * DAY ? "weeks" : schedulePref();
-    fetch("job.json?project=" + encodeURIComponent(project) + "&schedule=" + schedule, { credentials: "same-origin", headers: { Accept: "application/json" } })
+    fetch("job.json?project=" + encodeURIComponent(project) + "&schedule=" + encodeURIComponent(C.periodKey()), { credentials: "same-origin", headers: { Accept: "application/json" } })
       .then(function (r) {
         if (r.status === 404) throw new Error("this job is not tracked, or you cannot see it");
         if (!r.ok) throw new Error("HTTP " + r.status);
