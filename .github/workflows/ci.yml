@@ -23,7 +23,7 @@ jobs:
           java-version: 21
           cache: maven
       - name: Build, test, SpotBugs
-        run: mvn -B -ntp verify
+        run: mvn -B -ntp -Drevision="$(awk '/^## [0-9]+\.[0-9]+\.[0-9]+/ {print $2; exit}' CHANGELOG.md)" verify
       - uses: actions/upload-artifact@v7
         if: always()
         with:

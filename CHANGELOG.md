@@ -1,11 +1,24 @@
 # Changelog
 
-Each pull request adds its lines under `## Unreleased` (and the same text in its description). A release puts
-that section on top of its notes on [GitHub Releases](https://github.com/mr-exz/ci-stability-dashboard-plugin/releases),
-followed by the list of merged pull requests, and renames it here to the version. Versions after 1.0.1 are
-`<commit count>.v<commit hash>`, which Jenkins treats as newer than 1.0.1.
+This file is the only place the version is written: the top `## x.y.z` heading is the version of every build.
+Changes go under it; a new version is a new section on top. When it reaches main, it is released as `x.y.z` on
+[GitHub Releases](https://github.com/mr-exz/ci-stability-dashboard-plugin/releases) with that section as the
+notes. Versions 2 to 17 were `<commit count>.v<commit hash>`; 18.0.0 is newer than all of them.
 
-## Unreleased
+## 18.0.0 (2026-12-04)
+
+- Versions are plain `x.y.z` now, taken from the top heading of this file (nowhere else); only a merge that adds
+  a new version is released. The release notes are just that version's
+  section of this file (no list of pull requests, no Release Drafter); nothing is committed back to main.
+  (Were `<commit count>.v<commit hash>`, a release per merged pull request.)
+- **Log** tab (administrators): what the plugin did, newest first: recalculations (start, end, jobs, runs,
+  time, skipped runs), each read of pull requests (projects, changed PRs, time, per-project errors), alerts
+  sent and failed sends, imports, configuration problems (a view or flow skipped). Repeats are counted on one
+  line. Kept in memory (the newest 1000, since Jenkins started); the tab is marked when there were warnings
+  or errors in the last 24 hours.
+- *Export ▾* is a regular button now (was taller than the others) and closes on Escape.
+- Pull requests: a column with when each was opened and merged (or how long it has been open), and the
+  table says what it lists: merged in the period or still open, with the whole time from the first commit.
 
 ## 17.v96dfda_37cb_3e (2026-12-04)
 

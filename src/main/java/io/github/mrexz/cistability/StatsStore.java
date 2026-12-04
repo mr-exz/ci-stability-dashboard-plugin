@@ -199,6 +199,7 @@ public final class StatsStore {
             throw e;
         }
         LOGGER.log(Level.INFO, "CI stability store opened: {0}", dbFile);
+        ActivityLog.info("store", "opened " + dbFile);
         conn = c;
         return c;
     }

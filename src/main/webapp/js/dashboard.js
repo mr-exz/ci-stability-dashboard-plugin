@@ -501,7 +501,81 @@
     return box;
   }
 
-  var PAGES = ["builds", "prs", "alerts"];
+  var PAGES = ["builds", "prs", "alerts", "log"];
+  var LOG_FILTERS = ["all", "problems"];
+  var LOG_FILTER_LABEL = { all: "All", problems: "Warnings and errors" };
+
+  /** Log (administrators): what the plugin did, newest first, kept in memory since Jenkins started. */
+  function renderLog(model) {
+    var entries = model.log || [];
+    var box = el("div", "cis-log");
+    var controls = el("div", "cis-controls");
+    var filterBar = el("div", "cis-tabs");
+    var search = el("input", "jenkins-input cis-search");
+    search.type = "search";
+    search.placeholder = "Source or message…";
+    var refresh = el("button", "jenkins-button", "Refresh");
+    refresh.type = "button";
+    refresh.addEventListener("click", function () { load(document.getElementById("cis-root"), false); });
+    controls.appendChild(filterBar);
+    controls.appendChild(search);
+    controls.appendChild(refresh);
+    box.appendChild(controls);
+    box.appendChild(el("p", "cis-muted cis-note",
+      "Recalculations, reads of pull requests, alerts sent, imports and configuration problems. Kept in memory: the newest " +
+      "1000 entries since Jenkins started. Details (stack traces) are in the Jenkins log, logger io.github.mrexz.cistability."));
+    var body = el("div");
+    box.appendChild(body);
+    var state = { filter: loadPref("logFilter", "all"), query: "" };
+    if (LOG_FILTERS.indexOf(state.filter) < 0) state.filter = "all";
+
+    function draw() {
+      tabs(filterBar, LOG_FILTERS, state.filter, function (v) { return LOG_FILTER_LABEL[v]; },
+        function (v) { state.filter = v; savePref("logFilter", v); draw(); });
+      var q = state.query.trim().toLowerCase();
+      var shown = entries.filter(function (e) {
+        if (state.filter === "problems" && e.level === "INFO") return false;
+        return !q || (e.source + " " + e.message).toLowerCase().indexOf(q) >= 0;
+      });
+      body.textContent = "";
+      if (!shown.length) {
+        body.appendChild(el("p", "cis-muted", entries.length ? "Nothing matches." : "Nothing logged since Jenkins started."));
+        return;
+      }
+      var wrap = el("div", "cis-table-wrap");
+      var table = el("table", "jenkins-table jenkins-table--small cis-table cis-log__table");
+      var hr = el("tr");
+      ["Time (UTC)", "Level", "Source", "Message"].forEach(function (h) { hr.appendChild(el("th", null, h)); });
+      var thead = el("thead");
+      thead.appendChild(hr);
+      table.appendChild(thead);
+      var tbody = el("tbody");
+      shown.forEach(function (e) {
+        var tr = el("tr", "cis-log__row--" + e.level.toLowerCase());
+        tr.appendChild(el("td", "cis-muted cis-log__time", fmtTime(e.at_ms)));
+        tr.appendChild(el("td", "cis-log__level", e.level));
+        tr.appendChild(el("td", "cis-log__source", e.source));
+        var msg = el("td", "cis-log__message", e.message);
+        if (e.count > 1) {
+          var rep = el("span", "cis-muted", " ×" + e.count);
+          rep.title = e.count + " times since " + fmtTime(e.first_ms);
+          msg.appendChild(rep);
+        }
+        tr.appendChild(msg);
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+      wrap.appendChild(table);
+      body.appendChild(wrap);
+    }
+    var timer = null;
+    search.addEventListener("input", function () {
+      clearTimeout(timer);
+      timer = setTimeout(function () { state.query = search.value; draw(); }, 150);
+    });
+    draw();
+    return box;
+  }
 
   function render(root, model) {
     root.textContent = "";
@@ -525,7 +599,13 @@
     var prFlows = (model.flows || []).filter(function (f) { return f.features; });
     var alerts = model.alerts || [];
     var critical = alerts.some(function (x) { return x.level === "CRITICAL"; });
-    var pages = PAGES.filter(function (k) { return k !== "prs" || prFlows.length; });
+    var pages = PAGES.filter(function (k) {
+      if (k === "prs") return prFlows.length > 0;
+      if (k === "log") return !!model.log; // administrators only
+      return true;
+    });
+    var dayAgo = model.generated_ms - DAY;
+    var logProblems = (model.log || []).filter(function (e) { return e.level !== "INFO" && e.at_ms >= dayAgo; });
 
     var nav = el("div", "cis-header__nav");
     var pageBar = el("div", "cis-tabs cis-page-tabs");
@@ -559,20 +639,31 @@
     if (prFlows.length) content.prs = renderPrPage(model, prFlows);
     root.appendChild(content.alerts);
     if (content.prs) root.appendChild(content.prs);
+    if (model.log) {
+      content.log = renderLog(model);
+      root.appendChild(content.log);
+    }
 
     var page = loadPref("page", "builds");
     if (pages.indexOf(page) < 0) page = "builds";
     function label(k) {
       if (k === "prs") return "Pull requests";
       if (k === "alerts") return "Alerts" + (alerts.length ? " (" + alerts.length + ")" : "");
+      if (k === "log") return "Log";
       return "Builds";
     }
     function show() {
       tabs(pageBar, pages, page, label, function (v) { page = v; savePref("page", v); show(); });
       var alertTab = pageBar.children[pages.indexOf("alerts")];
       if (alertTab && alerts.length) alertTab.classList.add(critical ? "cis-tab--critical" : "cis-tab--warning");
+      var logTab = pageBar.children[pages.indexOf("log")];
+      if (logTab && logProblems.length) {
+        var err = logProblems.some(function (e) { return e.level === "ERROR"; });
+        logTab.classList.add(err ? "cis-tab--critical" : "cis-tab--warning");
+        logTab.title = logProblems.length + " warnings or errors in the last 24 hours";
+      }
       pages.forEach(function (k) { content[k].hidden = k !== page; });
-      periodBox.hidden = page === "alerts"; // alerts are the current state, no period
+      periodBox.hidden = page === "alerts" || page === "log"; // the current state, no period
       if (page === "builds") window.dispatchEvent(new Event("resize"));
     }
     show();
@@ -705,6 +796,27 @@
     return td;
   }
 
+  function fmtDate(ms) {
+    return ms == null ? "—" : new Date(ms).toISOString().slice(0, 10);
+  }
+
+  /** When the PR was opened and merged (or declined), or how long it has been open. */
+  function datesCell(f, now) {
+    var pr = f.pr;
+    var td = el("td", "cis-feature__dates");
+    td.appendChild(document.createTextNode(fmtDate(pr.created_ms) + " → "));
+    if (pr.closed_ms != null) {
+      td.appendChild(document.createTextNode(pr.state === "MERGED" ? fmtDate(pr.closed_ms) : (pr.state || "closed").toLowerCase()));
+    } else {
+      td.appendChild(el("span", "cis-muted", "open " + fmtDur(now - pr.created_ms)));
+    }
+    var t = ["opened " + fmtTime(pr.created_ms)];
+    if (pr.first_commit_ms != null) t.unshift("first commit " + fmtTime(pr.first_commit_ms));
+    if (pr.closed_ms != null) t.push((pr.state === "MERGED" ? "merged " : "closed ") + fmtTime(pr.closed_ms));
+    td.title = t.join(" · ");
+    return td;
+  }
+
   function featureMatches(f, q, filter) {
     if (filter === "open" && ["in_review", "merged", "waiting"].indexOf(f.status) < 0) return false;
     if (filter === "delivered" && f.status !== "delivered") return false;
@@ -722,7 +834,8 @@
     var wrap = el("div", "cis-table-wrap");
     var table = el("table", "jenkins-table jenkins-table--small cis-table cis-features");
     var hr = el("tr");
-    ["Task", "Pull request", "Status", "Where the time went", state.fromTask ? "Task → done" : "Commit → done"]
+    ["Task", "Pull request", "Opened → merged (UTC)", "Status", "Where the time went",
+      state.fromTask ? "Task created → done" : "First commit → done"]
       .forEach(function (h) { hr.appendChild(el("th", null, h)); });
     var thead = el("thead");
     thead.appendChild(hr);
@@ -733,6 +846,7 @@
       var tr = el("tr");
       tr.appendChild(issueCell(f));
       tr.appendChild(prCell(f));
+      tr.appendChild(datesCell(f, now));
       var st = featureStatus(f, fs.phases);
       var std = el("td", "cis-st cis-st--" + st.cls, st.text);
       if (f.runs.length) {
@@ -761,7 +875,8 @@
     });
     table.appendChild(tbody);
     wrap.appendChild(table);
-    var note = shown.length + " of " + items.length + " features in the period";
+    var note = shown.length + " of " + items.length + " pull requests merged in the period or still open" +
+      " (the last column is the whole time, also before the period)";
     if (shown.length > MAX_FEATURE_ROWS) note += ", the newest " + MAX_FEATURE_ROWS + " shown: search to narrow";
     wrap.appendChild(el("p", "cis-muted cis-note", note));
     return wrap;
@@ -1098,11 +1213,30 @@
       if (dlg && dlg.showModal) dlg.showModal();
       target.scrollIntoView();
     }
-    // Export ▾: closes on a click elsewhere
-    document.addEventListener("click", function (e) {
-      document.querySelectorAll("details.cis-menu[open]").forEach(function (m) {
-        if (!m.contains(e.target)) m.open = false;
+    // Export ▾: a button that opens its menu; closes on a click elsewhere or Escape
+    function closeMenus(except) {
+      document.querySelectorAll("[data-cis-menu]").forEach(function (b) {
+        var m = document.getElementById(b.getAttribute("data-cis-menu"));
+        if (!m || m === except) return;
+        m.hidden = true;
+        b.setAttribute("aria-expanded", "false");
       });
+    }
+    document.querySelectorAll("[data-cis-menu]").forEach(function (b) {
+      b.addEventListener("click", function (e) {
+        e.stopPropagation();
+        var m = document.getElementById(b.getAttribute("data-cis-menu"));
+        if (!m) return;
+        closeMenus(m);
+        m.hidden = !m.hidden;
+        b.setAttribute("aria-expanded", m.hidden ? "false" : "true");
+      });
+    });
+    document.addEventListener("click", function (e) {
+      if (!e.target.closest(".cis-menu__items")) closeMenus(null);
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") closeMenus(null);
     });
   });
 })();

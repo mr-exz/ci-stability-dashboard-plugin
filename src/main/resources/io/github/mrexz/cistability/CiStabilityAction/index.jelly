@@ -21,9 +21,12 @@
                title="Views, lanes, alert rules, notification connections and delivery flows (Manage Jenkins → System → CI Stability)">
               Configure
             </a>
-            <details class="cis-menu">
-              <summary class="jenkins-button" title="Download the configuration or the store">Export ▾</summary>
-              <div class="cis-menu__items">
+            <div class="cis-menu">
+              <button type="button" class="jenkins-button" data-cis-menu="cis-export-menu"
+                      aria-haspopup="true" aria-expanded="false" title="Download the configuration or the store">
+                Export <span class="cis-caret" aria-hidden="true">▾</span>
+              </button>
+              <div class="cis-menu__items" id="cis-export-menu" hidden="hidden">
                 <j:if test="${it.casc}">
                   <a href="configExport"
                      title="This plugin's configuration as Configuration as Code YAML (unclassified: ciStability:): keep it in code, or import it into another Jenkins">
@@ -35,7 +38,7 @@
                   Database (SQLite)
                 </a>
               </div>
-            </details>
+            </div>
             <button type="button" class="jenkins-button" data-cis-dialog="cis-import-dialog"
                     title="Import an exported database or a configuration (YAML)">
               Import…

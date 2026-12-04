@@ -198,6 +198,7 @@ public class CiStabilityConfiguration extends GlobalConfiguration {
                 if (steps.isEmpty()) {
                     // one step is enough: with pull requests, a feature goes task -> PR -> merged & built
                     LOGGER.log(Level.WARNING, "CI stability: flow ''{0}'' needs a step", fc.getName());
+                    ActivityLog.warning("configuration", "flow '" + fc.getName() + "' skipped: it has no step");
                     continue;
                 }
                 String id = slug(fc.getName());
@@ -209,6 +210,8 @@ public class CiStabilityConfiguration extends GlobalConfiguration {
                 LOGGER.log(Level.WARNING, "CI stability: flow ''{0}'' skipped, bad regex: {1}", new Object[] {
                     fc.getName(), e.getMessage()
                 });
+                ActivityLog.warning(
+                        "configuration", "flow '" + fc.getName() + "' skipped, bad regex: " + e.getMessage());
             }
         }
         return out;
@@ -260,6 +263,8 @@ public class CiStabilityConfiguration extends GlobalConfiguration {
                 LOGGER.log(Level.WARNING, "CI stability: view ''{0}'' skipped, bad regex: {1}", new Object[] {
                     v.getName(), e.getMessage()
                 });
+                ActivityLog.warning(
+                        "configuration", "view '" + v.getName() + "' skipped, bad regex: " + e.getMessage());
             }
         }
         return out;

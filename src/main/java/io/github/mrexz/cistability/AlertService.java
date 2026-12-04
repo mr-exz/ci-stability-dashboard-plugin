@@ -67,6 +67,7 @@ public class AlertService {
             evaluate(System.currentTimeMillis());
         } catch (SQLException | RuntimeException e) {
             LOGGER.log(Level.WARNING, "CI stability: alert evaluation failed", e);
+            ActivityLog.error("alerts", ActivityLog.withCause("evaluation failed", e));
         }
     }
 
@@ -149,6 +150,8 @@ public class AlertService {
                     Level.INFO,
                     "CI stability: alert baseline recorded ({0} active), nothing sent",
                     store.alerts().size());
+            ActivityLog.info(
+                    "alerts", "first evaluation: " + store.alerts().size() + " active, recorded without sending");
             return List.of();
         }
         List<Notification> sent = new ArrayList<>();
@@ -211,16 +214,19 @@ public class AlertService {
     /** To every target of the view: its connection, its channel. A failing target does not stop the others. */
     private static void send(CiStabilityConfiguration cfg, List<NotifyTarget> targets, Notification n) {
         LOGGER.log(Level.INFO, "CI stability alert: {0} {1}", new Object[] {n.kind(), n.subject()});
+        ActivityLog.info("alerts", n.kind() + " " + n.subject() + " → " + targets.size() + " targets");
         for (NotifyTarget t : targets) {
             Notifier connection = t.getConnection() == null ? null : cfg.connection(t.getConnection());
             if (connection == null) {
                 LOGGER.log(Level.WARNING, "CI stability: no connection with id ''{0}''", t.getConnection());
+                ActivityLog.warning("notify", "no connection with id '" + t.getConnection() + "'");
                 continue;
             }
             try {
                 connection.send(n, t.getChannel());
             } catch (IOException | RuntimeException e) {
                 LOGGER.log(Level.WARNING, "CI stability: sending to " + t.getConnection() + " failed", e);
+                ActivityLog.error("notify", ActivityLog.withCause("sending to " + t.getConnection() + " failed", e));
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return;

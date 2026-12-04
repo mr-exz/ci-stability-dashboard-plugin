@@ -7,16 +7,22 @@ PORT        ?= 8080
 # extra Maven flags, e.g. make build MVN_ARGS=-o (offline) or MVN_ARGS=-U (retry failed downloads)
 MVN_ARGS    ?=
 
+# the version: the top "## x.y.z" heading of CHANGELOG.md (the only place it is written)
+VERSION := $(shell awk '/^\#\# [0-9]+\.[0-9]+\.[0-9]+/ {print $$2; exit}' CHANGELOG.md)
+
 TTY := $(shell [ -t 0 ] && echo -it)
 MVN := docker run --rm $(TTY) -v $(M2_VOLUME):/root/.m2 -v "$(CURDIR)":/work -w /work $(MAVEN_IMAGE) \
-	mvn -B -ntp -Daether.connector.http.retryHandler.count=5 $(MVN_ARGS)
+	mvn -B -ntp -Daether.connector.http.retryHandler.count=5 -Drevision=$(VERSION) $(MVN_ARGS)
 
 HPI := target/ci-stability-dashboard.hpi
 
-.PHONY: help build fast test format run import deps clean
+.PHONY: help version build fast test format run import deps clean
 
 help: ## list targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-8s %s\n", $$1, $$2}'
+
+version: ## the version, from the top "## x.y.z" of CHANGELOG.md
+	@echo $(VERSION)
 
 build: ## format, compile, test, SpotBugs -> target/ci-stability-dashboard.hpi
 	$(MVN) spotless:apply verify
@@ -34,7 +40,7 @@ format: ## apply the code formatting (Spotless)
 
 run: ## local Jenkins with the plugin: http://localhost:$(PORT)/jenkins/ci-stability/ (Ctrl+C stops)
 	docker run --rm -it -p $(PORT):8080 -v $(M2_VOLUME):/root/.m2 -v "$(CURDIR)":/work -w /work $(MAVEN_IMAGE) \
-		mvn -ntp $(MVN_ARGS) hpi:run -Dhost=0.0.0.0 -Dport=8080
+		mvn -ntp -Drevision=$(VERSION) $(MVN_ARGS) hpi:run -Dhost=0.0.0.0 -Dport=8080
 
 import: ## load an exported store into the make-run Jenkins: make import DB=~/Downloads/ci-stability-YYYYMMDD.db (stop make run first)
 	@test -n "$(DB)" || { echo "usage: make import DB=path/to/exported.db"; exit 1; }

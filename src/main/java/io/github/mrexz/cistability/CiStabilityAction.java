@@ -228,6 +228,9 @@ public class CiStabilityAction implements RootAction {
         }
         model.put("flows", FlowModel.compute(runs, store.allLinks(), cfg.flows(), nowMs, schedule, features));
         model.put("sources", PullRequestSync.get().status());
+        if (isAdmin()) {
+            model.put("log", ActivityLog.json());
+        }
         return model;
     }
 
@@ -378,6 +381,11 @@ public class CiStabilityAction implements RootAction {
     }
 
     private synchronized void setImportStatus(@NonNull String message, boolean error) {
+        if (error) {
+            ActivityLog.error("import", message);
+        } else {
+            ActivityLog.info("import", message);
+        }
         importMessage = message;
         importError = error;
         importMs = System.currentTimeMillis();
@@ -432,6 +440,9 @@ public class CiStabilityAction implements RootAction {
 
     private void rescan() {
         LOGGER.info("CI stability: recalculation started");
+        ActivityLog.info("recalculation", "started");
+        long started = System.currentTimeMillis();
+        int skipped = 0;
         int jobs = 0;
         int runs = 0;
         try (ACLContext ctx = ACL.as2(ACL.SYSTEM2)) {
@@ -449,6 +460,11 @@ public class CiStabilityAction implements RootAction {
                         }
                     } catch (RuntimeException e) { // one unreadable run must not stop the recalculation
                         LOGGER.log(Level.FINE, "CI stability: skipping " + run.getExternalizableId(), e);
+                        if (skipped++ == 0) {
+                            ActivityLog.warning(
+                                    "recalculation",
+                                    ActivityLog.withCause("skipped unreadable run " + run.getExternalizableId(), e));
+                        }
                     }
                 }
                 store.record(rows);
@@ -459,9 +475,16 @@ public class CiStabilityAction implements RootAction {
                 rescanRuns = runs;
             }
             LOGGER.log(Level.INFO, "CI stability: recalculation done, {0} jobs, {1} runs", new Object[] {jobs, runs});
+            ActivityLog.info(
+                    "recalculation",
+                    "done: " + jobs + " jobs, " + runs + " runs in "
+                            + (System.currentTimeMillis() - started) / 1000 + " s"
+                            + (skipped > 0 ? ", " + skipped + " unreadable runs skipped" : ""));
         } catch (SQLException | RuntimeException e) {
             rescanError = e.toString();
             LOGGER.log(Level.WARNING, "CI stability: recalculation failed", e);
+            ActivityLog.error(
+                    "recalculation", ActivityLog.withCause("failed after " + jobs + " jobs, " + runs + " runs", e));
         } finally {
             rescanFinishedMs = System.currentTimeMillis();
             AlertService.get().evaluateSoon();

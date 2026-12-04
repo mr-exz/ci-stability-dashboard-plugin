@@ -11,7 +11,7 @@
 
   <groupId>io.jenkins.plugins</groupId>
   <artifactId>ci-stability-dashboard</artifactId>
-  <version>${changelist}</version>
+  <version>${revision}</version> <!-- the top "## x.y.z" of CHANGELOG.md, passed by make and CI -->
   <packaging>hpi</packaging>
 
   <name>CI Stability Dashboard</name>
@@ -41,8 +41,9 @@
   </scm>
 
   <properties>
-    <!-- Continuous delivery (JEP-229): released versions are <commit count>.v<hash>, set by CI. -->
-    <changelist>999999-SNAPSHOT</changelist>
+    <!-- The version comes from CHANGELOG.md (its top "## x.y.z" heading): make and the workflows pass
+         -Drevision=x.y.z. A plain mvn without it builds 0.0.0-SNAPSHOT. -->
+    <revision>0.0.0-SNAPSHOT</revision>
     <!-- The repository after hosting in the jenkinsci organization. -->
     <gitHubRepo>jenkinsci/ci-stability-dashboard-plugin</gitHubRepo>
     <!-- https://www.jenkins.io/doc/developer/plugin-development/choosing-jenkins-baseline/ -->

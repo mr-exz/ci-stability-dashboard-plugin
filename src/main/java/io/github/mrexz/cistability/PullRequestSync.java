@@ -90,6 +90,7 @@ public class PullRequestSync extends AsyncPeriodicWork {
         } catch (SQLException | RuntimeException e) {
             error = e.toString();
             LOGGER.log(Level.WARNING, "CI stability: pull request sync failed", e);
+            ActivityLog.error("pull requests", ActivityLog.withCause("read failed", e));
         } finally {
             finishedMs = System.currentTimeMillis();
         }
@@ -136,6 +137,7 @@ public class PullRequestSync extends AsyncPeriodicWork {
             } catch (IOException | RuntimeException e) {
                 lastError = p.getFullName() + ": " + e.getMessage();
                 LOGGER.log(Level.WARNING, "CI stability: pull requests of " + p.getFullName(), e);
+                ActivityLog.warning("pull requests", ActivityLog.withCause(p.getFullName(), e));
             }
         }
         int nIssues = 0;
@@ -145,6 +147,7 @@ public class PullRequestSync extends AsyncPeriodicWork {
             } catch (IOException | RuntimeException e) {
                 lastError = "Jira: " + e.getMessage();
                 LOGGER.log(Level.WARNING, "CI stability: Jira issues", e);
+                ActivityLog.warning("jira", ActivityLog.withCause("issues", e));
             }
         }
         projects = nProjects;
@@ -154,6 +157,13 @@ public class PullRequestSync extends AsyncPeriodicWork {
         LOGGER.log(Level.FINE, "CI stability: {0} projects, {1} pull requests, {2} issues read", new Object[] {
             nProjects, nPrs, nIssues
         });
+        ActivityLog.info(
+                "pull requests",
+                "read " + nProjects + " projects: " + nPrs + " new or changed pull requests"
+                        + (jira != null ? ", " + nIssues + " issues" : "") + " in "
+                        + (System.currentTimeMillis() - now) / 1000 + " s (look-back " + bb.getLookbackDays()
+                        + " days)"
+                        + (lastError != null ? ", with errors" : ""));
     }
 
     /** Fetch the issues of recent pull requests that are not stored yet, or were read over a day ago. */

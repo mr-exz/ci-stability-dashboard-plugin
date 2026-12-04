@@ -35,6 +35,8 @@ keeping months of builds.
     (or a table): runs, success rate, mean / median / p90 duration, flaky revisions; delivery flows;
   - **Pull requests** (with `bitbucket:`): see [Pull requests and tasks](#pull-requests-and-tasks);
   - **Alerts**: the active alerts; the tab is marked when any is active.
+  - **Log** (administrators): recalculations, reads of pull requests, alerts sent, imports and
+    configuration problems, newest first; kept in memory since Jenkins started (the newest 1000).
 - **Period** (Builds and Pull requests, remembered per browser): this week, this month, 7 days (default),
   2 weeks, 30 days (daily columns, UTC), 3 months, 6 months, a year (weekly columns, from Monday). KPIs compare
   it with the period before: the week, the month, the same number of days.
@@ -263,18 +265,20 @@ make help     # all targets
 - **CI** (GitHub Actions, `ci.yml`): build, tests and SpotBugs on every push and pull request; the `.hpi` is
   attached to the run. The Jenkins security scan runs alongside.
   After hosting, ci.jenkins.io builds pull requests too (`Jenkinsfile`, Linux and Windows).
-- **Releases**: every merged pull request releases version `<commit count>.v<commit hash>`, the Jenkins
-  version scheme ([JEP-229](https://www.jenkins.io/doc/developer/publishing/releasing-cd/)). Release notes are
-  drafted on [GitHub Releases](https://github.com/mr-exz/ci-stability-dashboard-plugin/releases) from pull
-  request titles (grouped by label, if any). A pull request labelled `chore` or `skip-release` (Dependabot's
-  GitHub Actions updates) only updates the draft.
-  - [`CHANGELOG.md`](CHANGELOG.md): each pull request adds its lines under `## Unreleased` (the same text goes
-    in its description). A release puts that section on top of its notes and renames it to the version.
+- **Releases**: versions are plain `x.y.z`, written only as the top `## x.y.z` heading of `CHANGELOG.md`
+  (`make version` prints it; make and the workflows pass it to Maven as `-Drevision`). A push to main with a
+  version that is not released yet is released on
+  [GitHub Releases](https://github.com/mr-exz/ci-stability-dashboard-plugin/releases) (tag `x.y.z`, the `.hpi`
+  attached); any other push does nothing.
+  - Release notes are only the `## x.y.z` section of [`CHANGELOG.md`](CHANGELOG.md), up to the previous
+    version's section. Nothing is committed back to main.
   - Until hosting, `release.yml` publishes to GitHub Releases with the `.hpi` attached.
   - After hosting in the `jenkinsci` organization, `cd.yaml` takes over and publishes to the Jenkins update
     center; `release.yml` turns itself off there. `cd.yaml` releases only pull requests with a label such as
-    `enhancement`, `bug` or `dependencies`, so from then on pull requests need one.
-  - Local builds are `999999-SNAPSHOT`.
+    `enhancement`, `bug` or `dependencies`, so from then on pull requests need one. Note: `cd.yaml` needs the
+    JEP-229 version scheme (`<commit count>.v<hash>`); with plain `x.y.z`, release to the update center the
+    classic way instead (`mvn release:prepare release:perform`).
+  - A plain `mvn` without `-Drevision` builds `0.0.0-SNAPSHOT`; `make` always passes the version.
 
 ## Changelog and license
 

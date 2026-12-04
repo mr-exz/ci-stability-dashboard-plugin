@@ -1,16 +1,10 @@
-# Releases the way Jenkins plugins do (JEP-229, https://www.jenkins.io/doc/developer/publishing/releasing-cd/),
-# to GitHub only: until the plugin is hosted in the jenkinsci organization, where cd.yaml takes over and this
-# workflow turns itself off.
+# Releases to GitHub: until the plugin is hosted in the jenkinsci organization (cd.yaml is for then).
 #
-# Every merged pull request is a release: the commit is built and tested as version <commit count>.v<commit hash>,
-# and the release notes drafted by Release Drafter (pull request titles, grouped by label if any:
-# .github/release-drafter.yml) are published as that release with the .hpi (install: Manage Jenkins -> Plugins ->
-# Advanced settings -> Deploy plugin). A pull request labelled with one of SKIP_LABELS (Dependabot labels GitHub
-# Actions updates "chore") and a push to main without a pull request only update the draft notes.
-# "Run workflow" on the Actions page releases main as it is.
+# The version is the top "## x.y.z" heading of CHANGELOG.md (pom.xml takes it as -Drevision). A push to main with
+# a version that has no release yet is released as that version; any other push does nothing. "Run workflow" on the Actions page releases main if
+# its version is not released yet. Nothing is committed back to main.
 #
-# The "## Unreleased" section of CHANGELOG.md, written by hand in the pull requests, goes on top of the notes;
-# after the release it is renamed to the version and committed to main.
+# Release notes: only the "## x.y.z" section of CHANGELOG.md, up to the next "## " heading.
 name: Release (GitHub)
 
 on:
@@ -20,15 +14,10 @@ on:
 
 permissions:
   contents: write
-  pull-requests: read
 
 concurrency:
   group: release
   cancel-in-progress: false
-
-env:
-  # a merged pull request with one of these labels is not released
-  SKIP_LABELS: chore skip-release
 
 jobs:
   release:
@@ -37,40 +26,24 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0 # the version counts the commits
+          fetch-depth: 0 # the tags: is this version released?
 
       - name: Is it a release?
         id: check
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            echo "started by hand: releasing"
-            echo "release=true" >> "$GITHUB_OUTPUT"
-            exit 0
+          version=$(awk '/^## [0-9]+\.[0-9]+\.[0-9]+/ {print $2; exit}' CHANGELOG.md)
+          if [ -z "$version" ]; then
+            echo "::error::no '## x.y.z' heading in CHANGELOG.md"
+            exit 1
           fi
-          prs=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq 'map(select(.merged_at != null)) | length')
-          if [ "${prs:-0}" = 0 ]; then
-            echo "a push without a pull request: only the draft notes are updated"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/$version" >/dev/null; then
+            echo "$version is already released: nothing to do."
             echo "release=false" >> "$GITHUB_OUTPUT"
-            exit 0
+          else
+            echo "releasing $version"
+            echo "release=true" >> "$GITHUB_OUTPUT"
           fi
-          labels=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '[.[].labels[].name] | unique | .[]')
-          echo "labels of the merged pull request: ${labels:-none}"
-          release=true
-          for l in $labels; do
-            for r in $SKIP_LABELS; do
-              [ "$l" = "$r" ] && release=false
-            done
-          done
-          echo "release=$release" >> "$GITHUB_OUTPUT"
-          [ "$release" = true ] || echo "labelled to skip the release: only the draft notes are updated"
-
-      - name: Update the draft release notes
-        if: steps.check.outputs.release != 'true'
-        uses: release-drafter/release-drafter@v7
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
 
       - uses: actions/setup-java@v6
         if: steps.check.outputs.release == 'true'
@@ -79,66 +52,35 @@ jobs:
           java-version: 21
           cache: maven
 
-      - name: Build and test the release
-        id: build
+      - name: Build and test
         if: steps.check.outputs.release == 'true'
-        run: |
-          mvn -B -ntp -Dset.changelist verify
-          version=$(unzip -p target/ci-stability-dashboard.hpi META-INF/MANIFEST.MF | tr -d '\r' \
-            | sed -n 's/^Plugin-Version: //p')
-          case "$version" in
-            *SNAPSHOT*|"") echo "unexpected version '$version'"; exit 1 ;;
-          esac
-          echo "version $version"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
-      - name: The Unreleased section of CHANGELOG.md
-        id: changelog
-        if: steps.check.outputs.release == 'true'
-        run: |
-          awk '$0=="## Unreleased" {on=1; next} /^## / {on=0} on' CHANGELOG.md > unreleased.md
-          sed -i -e '/./,$!d' unreleased.md # leading blank lines
-          if grep -q '[^[:space:]]' unreleased.md; then
-            echo "found=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "nothing under '## Unreleased' in CHANGELOG.md: notes from the pull requests only"
-            echo "found=false" >> "$GITHUB_OUTPUT"
-          fi
-          {
-            echo 'text<<CHANGELOG_EOF'
-            cat unreleased.md
-            echo 'CHANGELOG_EOF'
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Publish the release notes
-        if: steps.check.outputs.release == 'true'
-        uses: release-drafter/release-drafter@v7
-        with:
-          version: ${{ steps.build.outputs.version }}
-          tag: ${{ steps.build.outputs.version }}
-          name: ${{ steps.build.outputs.version }}
-          commitish: ${{ github.sha }}
-          header: ${{ steps.changelog.outputs.text }}
-          publish: true
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          mvn -B -ntp "-Drevision=$VERSION" verify
+          built=$(unzip -p target/ci-stability-dashboard.hpi META-INF/MANIFEST.MF | tr -d '\r' \
+            | sed -n 's/^Plugin-Version: //p')
+          [ "$built" = "$VERSION" ] || { echo "::error::built '$built', expected '$VERSION'"; exit 1; }
 
-      - name: Attach the .hpi
+      - name: Release notes from CHANGELOG.md
+        if: steps.check.outputs.release == 'true'
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          awk -v h="## $VERSION" 'index($0, h) == 1 && (length($0) == length(h) || substr($0, length(h) + 1, 1) == " ") {on=1; next}
+            /^## / {on=0} on' CHANGELOG.md > notes.md
+          sed -i -e '/./,$!d' notes.md # leading blank lines
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error::the '## $VERSION' section of CHANGELOG.md is empty"
+            exit 1
+          fi
+          cat notes.md
+
+      - name: Publish the release with the .hpi
         if: steps.check.outputs.release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ steps.build.outputs.version }}" target/ci-stability-dashboard.hpi
-
-      - name: Rename Unreleased in CHANGELOG.md to the version
-        if: steps.check.outputs.release == 'true' && steps.changelog.outputs.found == 'true'
-        env:
-          VERSION: ${{ steps.build.outputs.version }}
+          VERSION: ${{ steps.check.outputs.version }}
         run: |
-          git checkout -- . && git clean -fdq -e target
-          git pull --ff-only origin main
-          sed -i "s/^## Unreleased\$/## Unreleased\n\n## ${VERSION} ($(date -u +%Y-%m-%d))/" CHANGELOG.md
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -qam "Changelog: ${VERSION}"
-          # a push with the workflow token starts no workflow, so this does not release again
-          git push origin HEAD:main || echo "::warning::could not push CHANGELOG.md (protected main?): rename '## Unreleased' to '## ${VERSION}' by hand"
+          gh release create "$VERSION" target/ci-stability-dashboard.hpi \
+            --target "$GITHUB_SHA" --title "$VERSION" --notes-file notes.md
