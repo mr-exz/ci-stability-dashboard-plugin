@@ -3,8 +3,111 @@
 .cis-muted {
   color: var(--text-color-secondary, #666);
 }
+/* header: status line, page tabs, period */
+.cis-header {
+  margin-bottom: 1rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--light-grey, #e5e5e5);
+}
 .cis-status {
-  margin-bottom: 0.25rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.5rem;
+  align-items: baseline;
+  margin-bottom: 0.5rem;
+  font-size: 0.85rem;
+  color: var(--text-color-secondary, #666);
+}
+.cis-status__sep {
+  opacity: 0.6;
+}
+.cis-warn {
+  color: var(--warning-color, #fe820a);
+}
+.cis-header__nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  align-items: center;
+  justify-content: space-between;
+}
+.cis-header__nav .cis-controls {
+  margin-bottom: 0;
+  align-items: center;
+  gap: 0.5rem;
+}
+.cis-tab--warning {
+  box-shadow: inset 0 -3px 0 var(--warning-color, #fe820a);
+}
+.cis-tab--critical {
+  box-shadow: inset 0 -3px 0 var(--error-color, #cc0003);
+  color: var(--error-color, #cc0003);
+}
+
+/* Export ▾ */
+.cis-menu {
+  position: relative;
+}
+.cis-menu > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.cis-menu > summary::-webkit-details-marker {
+  display: none;
+}
+.cis-menu__items {
+  position: absolute;
+  right: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  min-width: 14rem;
+  margin-top: 0.25rem;
+  padding: 0.35rem;
+  border: 1px solid var(--light-grey, #e5e5e5);
+  border-radius: 0.5rem;
+  background: var(--background, #fff);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15);
+}
+.cis-menu__items a {
+  padding: 0.45rem 0.6rem;
+  border-radius: 0.35rem;
+  color: var(--text-color, #333);
+  text-decoration: none;
+}
+.cis-menu__items a:hover,
+.cis-menu__items a:focus-visible {
+  background: var(--item-background--hover, var(--light-grey, #e5e5e5));
+}
+
+/* Import… */
+.cis-dialog {
+  width: min(44rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 4rem);
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--light-grey, #e5e5e5);
+  border-radius: 0.75rem;
+  background: var(--background, #fff);
+  color: var(--text-color, #333);
+}
+.cis-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.45);
+}
+.cis-dialog__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.cis-dialog__head h2 {
+  margin: 0;
+}
+.cis-dialog__part + .cis-dialog__part {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--light-grey, #e5e5e5);
+}
+.cis-dialog__part h3 {
+  margin: 0.5rem 0 0.25rem;
 }
 .cis-legend {
   font-size: 0.85rem;
@@ -22,13 +125,6 @@
 }
 .jenkins-app-bar__controls form {
   margin: 0;
-}
-.cis-import {
-  margin: 0.5rem 0 1rem;
-}
-.cis-import summary {
-  cursor: pointer;
-  color: var(--text-color-secondary, #666);
 }
 .cis-import__row {
   display: flex;
@@ -347,6 +443,5 @@ td.cis-st--skip {
   }
 }
 .cis-page-tabs {
-  margin: 0.5rem 0 1rem;
   font-size: 1.05rem;
 }

@@ -7,6 +7,13 @@ followed by the list of merged pull requests, and renames it here to the version
 
 ## Unreleased
 
+- Dashboard header: one status line (runs stored, last update, last recalculation, last read of pull requests,
+  last import), tabs **Builds**, **Pull requests** and **Alerts** (marked when alerts are active; they moved
+  off the builds page), and one period for Builds and Pull requests: this week, this month, 7 days (default),
+  2 weeks, 30 days, 3 months, 6 months, a year. Builds KPIs now compare the period with the one before (were
+  always the last 7 days); the job page keeps *Days* / *Weeks*.
+- *Export ▾* (configuration, database) is one menu; *Import…* opens a dialog with both imports (were panels
+  on the page).
 ## 15.v2ce56c3587d6 (2026-12-03)
 
 - Pull request statistics on their own **Pull requests** tab, with a period: this week, this month, 7 days,
