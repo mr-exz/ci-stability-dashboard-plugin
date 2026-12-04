@@ -52,25 +52,76 @@ final class DashboardModel {
      * a day would look like a jump). {@code stats.json?schedule=days|weeks}.
      */
     enum Schedule {
-        /** One column per day (UTC), the last 30 days up to today. */
-        DAYS("days", 30),
-        /** One column per week (Monday, UTC), the last 26 weeks up to the current one. */
-        WEEKS("weeks", 26),
+        /** One column per day (UTC), the last 30 days up to today; KPIs: the last 7 days (the job page). */
+        DAYS("days", 30, 7),
+        /** One column per week (Monday, UTC), the last 26 weeks up to the current one; KPIs: the last 7 days. */
+        WEEKS("weeks", 26, 7),
         /** Weeks, then the days from the Monday of a week ago (a compact overview); tests. */
-        MIXED("mixed", 13);
+        MIXED("mixed", 13, 7),
+        // the dashboard's periods: columns cover the period, KPIs compare it with the period before
+        /** This week (from Monday, UTC): daily columns. */
+        THIS_WEEK("week", 0, 0),
+        /** This month (from the 1st, UTC): daily columns. */
+        THIS_MONTH("month", 0, 0),
+        LAST_7("7d", 7, 7),
+        LAST_14("14d", 14, 14),
+        LAST_30("30d", 30, 30),
+        /** Weekly columns from here on. */
+        LAST_90("90d", 13, 90),
+        LAST_180("180d", 26, 180),
+        LAST_365("365d", 52, 365);
 
         final String key;
         final int count;
+        final int windowDays;
 
-        Schedule(String key, int count) {
+        Schedule(String key, int count, int windowDays) {
             this.key = key;
             this.count = count;
+            this.windowDays = windowDays;
+        }
+
+        /** The KPI window: {@code [from, to)} and the period before it, {@code [prevFrom, prevTo)}. */
+        @NonNull
+        Window window(long nowMs) {
+            return switch (this) {
+                case THIS_WEEK -> {
+                    long from = monday(nowMs);
+                    yield new Window(from, nowMs + 1, from - WEEK, from);
+                }
+                case THIS_MONTH -> {
+                    long from = monthStart(nowMs);
+                    yield new Window(from, nowMs + 1, monthStart(from - 1), from);
+                }
+                default -> {
+                    long len = windowDays * DAY;
+                    yield new Window(nowMs - len, nowMs + 1, nowMs - 2 * len, nowMs - len);
+                }
+            };
         }
 
         @NonNull
         List<Column> columns(long nowMs) {
             List<Column> cols = new ArrayList<>();
             switch (this) {
+                case THIS_WEEK, THIS_MONTH -> {
+                    long today = dayStart(nowMs);
+                    for (long d = window(nowMs).from(); d <= today; d += DAY) {
+                        cols.add(new Column(d, d + DAY, true));
+                    }
+                }
+                case LAST_7, LAST_14, LAST_30 -> {
+                    long today = dayStart(nowMs);
+                    for (long d = today - DAY * (count - 1); d <= today; d += DAY) {
+                        cols.add(new Column(d, d + DAY, true));
+                    }
+                }
+                case LAST_90, LAST_180, LAST_365 -> {
+                    long week = monday(nowMs);
+                    for (long w = week - WEEK * (count - 1); w <= week; w += WEEK) {
+                        cols.add(new Column(w, w + WEEK, false));
+                    }
+                }
                 case DAYS -> {
                     long today = dayStart(nowMs);
                     for (long d = today - DAY * (count - 1); d <= today; d += DAY) {
@@ -104,6 +155,16 @@ final class DashboardModel {
 
     static long monday(long ms) {
         return ms - Math.floorMod(ms - MONDAY_OFFSET, WEEK);
+    }
+
+    /** The KPI window of a period and the one before it. */
+    record Window(long from, long to, long prevFrom, long prevTo) {}
+
+    /** The 1st of the month of {@code ms}, 00:00 UTC. */
+    static long monthStart(long ms) {
+        java.time.LocalDate d =
+                java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneOffset.UTC).toLocalDate();
+        return d.withDayOfMonth(1).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli();
     }
 
     static long dayStart(long ms) {
@@ -404,9 +465,16 @@ final class DashboardModel {
     /** KPI tiles: the last 7 days against the 7 before. */
     @NonNull
     static JSONObject kpi(@NonNull List<StatsStore.RunRow> laneRuns, long nowMs) {
+        return kpi(laneRuns, nowMs, Schedule.DAYS);
+    }
+
+    /** KPI tiles: the schedule's period against the one before. */
+    @NonNull
+    static JSONObject kpi(@NonNull List<StatsStore.RunRow> laneRuns, long nowMs, @NonNull Schedule schedule) {
+        Window w = schedule.window(nowMs);
         JSONObject k = new JSONObject();
-        k.put("current", window(laneRuns, nowMs - 7 * DAY, nowMs + 1).json(null));
-        k.put("previous", window(laneRuns, nowMs - 14 * DAY, nowMs - 7 * DAY).json(null));
+        k.put("current", window(laneRuns, w.from(), w.to()).json(null));
+        k.put("previous", window(laneRuns, w.prevFrom(), w.prevTo()).json(null));
         return k;
     }
 
@@ -519,7 +587,7 @@ final class DashboardModel {
                 total.put(lane.key(), cells);
                 List<StatsStore.RunRow> laneRuns = new ArrayList<>();
                 rows.values().forEach(rd -> laneRuns.addAll(rd.lanes.getOrDefault(lane.key(), List.of())));
-                kpis.put(lane.key(), kpi(laneRuns, nowMs));
+                kpis.put(lane.key(), kpi(laneRuns, nowMs, schedule));
             }
 
             JSONObject sj = new JSONObject();

@@ -267,7 +267,8 @@ final class FlowModel {
             @NonNull DashboardModel.Schedule schedule,
             @CheckForNull FeatureModel.Data features) {
         List<DashboardModel.Column> cols = schedule.columns(nowMs);
-        long since = Math.min(cols.get(0).startMs(), nowMs - 14 * DashboardModel.DAY);
+        DashboardModel.Window kpiWindow = schedule.window(nowMs);
+        long since = Math.min(cols.get(0).startMs(), kpiWindow.prevFrom());
         JSONArray out = new JSONArray();
         for (Flow flow : flows) {
             int n = flow.steps().size();
@@ -327,8 +328,8 @@ final class FlowModel {
             }
 
             JSONObject kpi = new JSONObject();
-            kpi.put("current", window(chains, n, nowMs - 7 * DashboardModel.DAY, nowMs + 1));
-            kpi.put("previous", window(chains, n, nowMs - 14 * DashboardModel.DAY, nowMs - 7 * DashboardModel.DAY));
+            kpi.put("current", window(chains, n, kpiWindow.from(), kpiWindow.to()));
+            kpi.put("previous", window(chains, n, kpiWindow.prevFrom(), kpiWindow.prevTo()));
 
             JSONArray recent = new JSONArray();
             List<Chain> newest = new ArrayList<>(chains);

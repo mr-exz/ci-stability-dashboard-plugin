@@ -77,12 +77,25 @@
       return fallback;
     }
   }
-  /** The time axis: "days" (30 daily columns) or "weeks" (26 weekly); shared with the job page. */
-  function schedulePref() {
-    return loadPref("schedule", "days") === "weeks" ? "weeks" : "days";
+  var DAY = 86400000;
+  // the dashboard's period: Builds (server: stats.json?schedule=) and Pull requests (here)
+  var PERIODS = ["week", "month", "7d", "14d", "30d", "90d", "180d", "365d"];
+  var PERIOD_LABEL = {
+    week: "This week", month: "This month", "7d": "7 days", "14d": "2 weeks", "30d": "30 days",
+    "90d": "3 months", "180d": "6 months", "365d": "1 year",
+  };
+  var PERIOD_BEFORE = {
+    week: "the week before", month: "the month before", "7d": "the 7 days before", "14d": "the 2 weeks before",
+    "30d": "the 30 days before", "90d": "the 3 months before", "180d": "the 6 months before", "365d": "the year before",
+  };
+
+  /** The current period's "the ... before", for the KPI deltas. */
+  var currentBefore = "the 7 days before";
+
+  function periodPref() {
+    var p = loadPref("period", "7d");
+    return PERIODS.indexOf(p) >= 0 ? p : "7d";
   }
-  var SCHEDULES = ["days", "weeks"];
-  var SCHEDULE_LABEL = { days: "Days (30)", weeks: "Weeks (26)" };
 
   function savePref(key, value) {
     try {
@@ -117,7 +130,7 @@
   // --- KPI tiles ----------------------------------------------------------
 
   function kpiTile(label, cur, prev, fmt, betterLower, note, prevLabel) {
-    var before = prevLabel || "the 7 days before";
+    var before = prevLabel || currentBefore;
     var tile = el("div", "cis-kpi");
     tile.appendChild(el("div", "cis-kpi__label", label));
     tile.appendChild(el("div", "cis-kpi__value", fmt(cur)));
@@ -141,7 +154,7 @@
       var k = section.kpi[laneObj.key];
       var c = k.current, p = k.previous;
       var pre = section.lanes.length > 1 ? laneObj.name + " " : "";
-      box.appendChild(kpiTile(pre + "runs, 7 days", c.runs, p.runs, fmtInt, false));
+      box.appendChild(kpiTile(pre + "runs", c.runs, p.runs, fmtInt, false));
       box.appendChild(kpiTile(pre + "success rate", c.rate, p.rate, fmtPct, false));
       box.appendChild(kpiTile(pre + "median", c.median, p.median, fmtDur, true, "n=" + c.n + " successful"));
       box.appendChild(kpiTile(pre + "p90", c.p90, p.p90, fmtDur, true));
@@ -413,48 +426,57 @@
 
   // --- page ---------------------------------------------------------------
 
+  /** One status line: the store, the last recalculation, the last read of pull requests, the last import. */
   function renderStatus(model) {
-    var box = el("div");
-    var p = el("p", "cis-muted cis-status");
+    var box = el("div", "cis-status");
+    var parts = [];
+    function part(text, cls, title) {
+      var sp = el("span", cls || null, text);
+      if (title) sp.title = title;
+      parts.push(sp);
+    }
+    part(model.stored_runs + " runs stored", null, "Runs of the tracked jobs you can see");
+    part("updated " + fmtTime(model.generated_ms));
     var r = model.rescan;
-    var parts = [model.stored_runs + " runs stored", "updated " + fmtTime(model.generated_ms)];
     if (r.running) {
-      parts.push("recalculating… " + r.jobs + " jobs, " + r.runs + " runs so far");
+      part("recalculating… " + r.jobs + " jobs, " + r.runs + " runs so far", "cis-warn");
     } else if (r.error) {
-      parts.push("last recalculation failed: " + r.error);
+      part("recalculation failed: " + r.error, "cis-bad");
     } else if (r.finished_ms) {
-      parts.push("last recalculation " + fmtTime(r.finished_ms) + ": " + r.jobs + " jobs, " + r.runs + " runs");
+      part("recalculated " + fmtTime(r.finished_ms), null, r.jobs + " jobs, " + r.runs + " runs");
     }
-    p.textContent = parts.join(" · ");
-    box.appendChild(p);
-
+    var src = model.sources;
+    if (src && src.enabled) {
+      if (src.error) {
+        part("pull requests: " + src.error, "cis-bad", "Last read from Bitbucket" + (src.jira ? " / Jira" : ""));
+      } else if (src.finished_ms) {
+        part("pull requests read " + fmtTime(src.finished_ms), null,
+          src.projects + " projects, " + src.pull_requests + " changed pull requests" + (src.jira ? ", " + src.issues + " issues" : ""));
+      } else {
+        part("pull requests: first read pending");
+      }
+    }
     var imp = model["import"];
-    if (imp && imp.message) {
-      box.appendChild(el("p", imp.error ? "cis-bad" : "cis-good", imp.message + " (" + fmtTime(imp.at_ms) + ")"));
-    }
+    if (imp && imp.message) part(imp.message + " (" + fmtTime(imp.at_ms) + ")", imp.error ? "cis-bad" : "cis-good");
+    parts.forEach(function (p, i) {
+      if (i) box.appendChild(el("span", "cis-status__sep", "·"));
+      box.appendChild(p);
+    });
+    return box;
+  }
 
-    var period = el("div", "cis-controls");
-    period.appendChild(el("span", "cis-muted", "Period:"));
-    var periodBar = el("div", "cis-tabs");
-    tabs(periodBar, SCHEDULES, model.schedule === "weeks" ? "weeks" : "days",
-      function (k) { return SCHEDULE_LABEL[k]; },
-      function (k) {
-        savePref("schedule", k);
-        load(document.getElementById("cis-root"), false);
-      });
-    period.appendChild(periodBar);
-    box.appendChild(period);
-
+  /** Columns and KPIs of the period, and the cell legend (Builds page). */
+  function renderLegend(model) {
     var legend = el("p", "cis-muted cis-legend");
-    legend.appendChild(document.createTextNode(model.schedule === "weeks"
-      ? "Columns: weeks (from Monday, UTC), the last 26 up to this one; KPI tiles: the last 7 days. "
-      : "Columns: days (UTC), the last 30 up to today; KPI tiles: the last 7 days. "));
+    var weekly = model.columns.length && !model.columns[0].daily;
+    legend.appendChild(document.createTextNode(
+      (weekly ? "Columns: weeks (from Monday, UTC)" : "Columns: days (UTC)") +
+      "; KPI tiles: " + PERIOD_LABEL[periodPref()].toLowerCase() + ", compared with " + currentBefore + ". "));
     legend.appendChild(el("span", "cis-unknown", "—"));
     legend.appendChild(document.createTextNode(" no recorded history · "));
     legend.appendChild(el("span", "cis-partial", "italic / faded"));
     legend.appendChild(document.createTextNode(" partial period (some runs were not recorded) · – no value (e.g. no successful run)."));
-    box.appendChild(legend);
-    return box;
+    return legend;
   }
 
   /** Active alerts (WARNING / CRITICAL), most recent first; each opens its job page. */
@@ -465,7 +487,6 @@
       box.appendChild(el("p", "cis-good cis-alerts__none", "✓ No active alerts."));
       return box;
     }
-    box.appendChild(el("h2", null, "Active alerts (" + alerts.length + ")"));
     alerts.forEach(function (a) {
       var item = el("div", "cis-alert cis-alert--" + a.level.toLowerCase());
       item.appendChild(el("span", "cis-alert__level", a.level));
@@ -480,9 +501,15 @@
     return box;
   }
 
+  var PAGES = ["builds", "prs", "alerts"];
+
   function render(root, model) {
     root.textContent = "";
-    root.appendChild(renderStatus(model));
+    var period = periodPref();
+    currentBefore = PERIOD_BEFORE[period];
+    var header = el("div", "cis-header");
+    root.appendChild(header);
+    header.appendChild(renderStatus(model));
     if (!model.sections.length && !(model.flows || []).length) {
       var hint = el("div", "cis-section");
       hint.appendChild(el("h2", null, "No views configured"));
@@ -495,11 +522,27 @@
       root.appendChild(hint);
       return;
     }
-    root.appendChild(renderAlerts(model));
     var prFlows = (model.flows || []).filter(function (f) { return f.features; });
+    var alerts = model.alerts || [];
+    var critical = alerts.some(function (x) { return x.level === "CRITICAL"; });
+    var pages = PAGES.filter(function (k) { return k !== "prs" || prFlows.length; });
+
+    var nav = el("div", "cis-header__nav");
     var pageBar = el("div", "cis-tabs cis-page-tabs");
-    if (prFlows.length) root.appendChild(pageBar);
+    var periodBox = el("div", "cis-controls cis-header__period");
+    var periodBar = el("div", "cis-tabs");
+    periodBox.appendChild(el("span", "cis-muted", "Period"));
+    periodBox.appendChild(periodBar);
+    nav.appendChild(pageBar);
+    nav.appendChild(periodBox);
+    header.appendChild(nav);
+    tabs(periodBar, PERIODS, period, function (v) { return PERIOD_LABEL[v]; }, function (v) {
+      savePref("period", v);
+      load(document.getElementById("cis-root"), false);
+    });
+
     var builds = el("div");
+    builds.appendChild(renderLegend(model));
     root.appendChild(builds);
     (model.flows || []).forEach(function (f) {
       var card = renderFlow(model, f);
@@ -511,16 +554,25 @@
       builds.appendChild(card);
       if (card.cisDraw) card.cisDraw();
     });
-    if (!prFlows.length) return;
     // the charts are drawn while visible (echarts needs the size), then the remembered page is shown
-    var prs = renderPrPage(model, prFlows);
-    root.appendChild(prs);
-    var page = loadPref("page", "builds") === "prs" ? "prs" : "builds";
+    var content = { builds: builds, alerts: renderAlerts(model) };
+    if (prFlows.length) content.prs = renderPrPage(model, prFlows);
+    root.appendChild(content.alerts);
+    if (content.prs) root.appendChild(content.prs);
+
+    var page = loadPref("page", "builds");
+    if (pages.indexOf(page) < 0) page = "builds";
+    function label(k) {
+      if (k === "prs") return "Pull requests";
+      if (k === "alerts") return "Alerts" + (alerts.length ? " (" + alerts.length + ")" : "");
+      return "Builds";
+    }
     function show() {
-      tabs(pageBar, ["builds", "prs"], page, function (v) { return v === "prs" ? "Pull requests" : "Builds"; },
-        function (v) { page = v; savePref("page", v); show(); });
-      builds.hidden = page !== "builds";
-      prs.hidden = page !== "prs";
+      tabs(pageBar, pages, page, label, function (v) { page = v; savePref("page", v); show(); });
+      var alertTab = pageBar.children[pages.indexOf("alerts")];
+      if (alertTab && alerts.length) alertTab.classList.add(critical ? "cis-tab--critical" : "cis-tab--warning");
+      pages.forEach(function (k) { content[k].hidden = k !== page; });
+      periodBox.hidden = page === "alerts"; // alerts are the current state, no period
       if (page === "builds") window.dispatchEvent(new Event("resize"));
     }
     show();
@@ -715,27 +767,16 @@
     return wrap;
   }
 
-  var DAY = 86400000;
-  var PERIODS = ["week", "month", "7d", "14d", "30d", "90d", "180d", "365d"];
-  var PERIOD_LABEL = {
-    week: "This week", month: "This month", "7d": "7 days", "14d": "2 weeks", "30d": "30 days",
-    "90d": "3 months", "180d": "6 months", "365d": "1 year",
-  };
-  var PERIOD_BEFORE = {
-    week: "the week before", month: "the month before", "7d": "the 7 days before", "14d": "the 2 weeks before",
-    "30d": "the 30 days before", "90d": "the 3 months before", "180d": "the 6 months before", "365d": "the year before",
-  };
-
-  /** [from, to) of a period and of the one before it (local time: weeks start on Monday). */
+  /** [from, to) of a period and of the one before it (UTC, as the server's columns: weeks start on Monday). */
   function periodRange(key, now) {
     var d = new Date(now);
     if (key === "week") {
-      var w = new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7)).getTime();
+      var w = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
       return { from: w, to: now + 1, prevFrom: w - 7 * DAY, prevTo: w };
     }
     if (key === "month") {
-      var m = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
-      return { from: m, to: now + 1, prevFrom: new Date(d.getFullYear(), d.getMonth() - 1, 1).getTime(), prevTo: m };
+      var m = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+      return { from: m, to: now + 1, prevFrom: Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1), prevTo: m };
     }
     var n = parseInt(key, 10) * DAY;
     return { from: now - n, to: now + 1, prevFrom: now - 2 * n, prevTo: now - n };
@@ -799,15 +840,7 @@
   /** The "Pull requests" page: one period for every flow, a card per flow. */
   function renderPrPage(model, flows) {
     var page = el("div", "cis-pr-page");
-    var shared = { period: loadPref("prPeriod", "30d") };
-    if (PERIODS.indexOf(shared.period) < 0) shared.period = "30d";
-    var controls = el("div", "cis-controls");
-    var bar = el("div", "cis-tabs");
-    controls.appendChild(el("span", "cis-muted", "Period"));
-    controls.appendChild(bar);
-    page.appendChild(controls);
-    var src = model.sources;
-    if (src && src.error) page.appendChild(el("p", "cis-muted cis-note cis-bad", "Last read of pull requests / issues: " + src.error));
+    var shared = { period: periodPref() };
     if (!flows[0].features.jira) {
       page.appendChild(el("p", "cis-muted cis-note",
         "Lead time starts at the first commit. Configure Jira (Manage Jenkins → System → CI Stability → Issues from Jira) " +
@@ -820,12 +853,7 @@
       page.appendChild(card);
       return card;
     });
-    function draw() {
-      tabs(bar, PERIODS, shared.period, function (v) { return PERIOD_LABEL[v]; },
-        function (v) { shared.period = v; savePref("prPeriod", v); draw(); });
-      cards.forEach(function (c) { c.cisDraw(); });
-    }
-    draw();
+    cards.forEach(function (c) { c.cisDraw(); });
     return page;
   }
 
@@ -979,10 +1007,10 @@
     var c = flow.kpi.current, p = flow.kpi.previous;
     var last = flow.steps[flow.steps.length - 1];
     var kpis = el("div", "cis-kpis");
-    kpis.appendChild(kpiTile("Lead time to " + last + ", median", c.lead_median, p.lead_median, fmtDur, true, "n=" + (c.lead_n || 0) + " delivered, 7 days"));
+    kpis.appendChild(kpiTile("Lead time to " + last + ", median", c.lead_median, p.lead_median, fmtDur, true, "n=" + (c.lead_n || 0) + " delivered"));
     kpis.appendChild(kpiTile("p90", c.lead_p90, p.lead_p90, fmtDur, true));
-    kpis.appendChild(kpiTile("Delivered, 7 days", c.delivered, p.delivered, fmtInt, false));
-    kpis.appendChild(kpiTile("Failed, 7 days", c.failed, p.failed, fmtInt, true));
+    kpis.appendChild(kpiTile("Delivered", c.delivered, p.delivered, fmtInt, false));
+    kpis.appendChild(kpiTile("Failed", c.failed, p.failed, fmtInt, true));
     kpis.appendChild(kpiTile("In progress", c.waiting, null, fmtInt, true));
     card.appendChild(kpis);
 
@@ -1023,7 +1051,7 @@
   }
 
   function load(root, wasRunning) {
-    var url = root.getAttribute("data-stats-url") + "?schedule=" + schedulePref();
+    var url = root.getAttribute("data-stats-url") + "?schedule=" + periodPref();
     fetch(url, { credentials: "same-origin", headers: { Accept: "application/json" } })
       .then(function (r) {
         if (!r.ok) throw new Error("HTTP " + r.status);
@@ -1048,8 +1076,33 @@
   document.addEventListener("DOMContentLoaded", function () {
     var root = document.getElementById("cis-root");
     if (root) load(root, false);
-    // "Import YAML" on the System page links here: open that panel
+    // Import…: a modal dialog; the System page's "Import YAML" links to #import-config and opens it
+    document.querySelectorAll("[data-cis-dialog]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var d = document.getElementById(b.getAttribute("data-cis-dialog"));
+        if (d && d.showModal) d.showModal();
+      });
+    });
+    document.querySelectorAll("[data-cis-close]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var d = document.getElementById(b.getAttribute("data-cis-close"));
+        if (d) d.close();
+      });
+    });
+    document.querySelectorAll("dialog.cis-dialog").forEach(function (d) {
+      d.addEventListener("click", function (e) { if (e.target === d) d.close(); }); // a click on the backdrop
+    });
     var target = location.hash && document.getElementById(location.hash.substring(1));
-    if (target && target.tagName === "DETAILS") target.open = true;
+    if (target) {
+      var dlg = target.closest("dialog");
+      if (dlg && dlg.showModal) dlg.showModal();
+      target.scrollIntoView();
+    }
+    // Export ▾: closes on a click elsewhere
+    document.addEventListener("click", function (e) {
+      document.querySelectorAll("details.cis-menu[open]").forEach(function (m) {
+        if (!m.contains(e.target)) m.open = false;
+      });
+    });
   });
 })();

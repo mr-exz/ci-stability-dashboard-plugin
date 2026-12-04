@@ -29,13 +29,15 @@ keeping months of builds.
 
 ## Features
 
-- **Overview** at `/ci-stability/` (*CI Stability* in the side panel):
-  - active alerts;
-  - per view, KPI tiles for the last 7 days against the 7 before;
-  - per lane, charts with exact values (or a table): runs, success rate, mean / median / p90 duration,
-    flaky revisions.
-- **Period**: *Days* (the last 30, UTC) or *Weeks* (the last 26, from Monday). One unit per chart, remembered
-  per browser and shared with the job pages.
+- **Overview** at `/ci-stability/` (*CI Stability* in the side panel). A header with one status line (runs
+  stored, last update, last recalculation, last read of pull requests, last import), the period, and tabs:
+  - **Builds**: per view, KPI tiles for the period against the one before; per lane, charts with exact values
+    (or a table): runs, success rate, mean / median / p90 duration, flaky revisions; delivery flows;
+  - **Pull requests** (with `bitbucket:`): see [Pull requests and tasks](#pull-requests-and-tasks);
+  - **Alerts**: the active alerts; the tab is marked when any is active.
+- **Period** (Builds and Pull requests, remembered per browser): this week, this month, 7 days (default),
+  2 weeks, 30 days (daily columns, UTC), 3 months, 6 months, a year (weekly columns, from Monday). KPIs compare
+  it with the period before: the week, the month, the same number of days.
 - **Job page** (click a row): per lane the run trend, per-stage trends, the branches, and a stage grid of
   every stored run, runs Jenkins already deleted included, linking into Jenkins.
 - **Job types**: multibranch projects, whose branches and pull requests split into lanes (Main, Release, PR,
@@ -86,8 +88,8 @@ Three interchangeable ways, all the same `unclassified: ciStability:` YAML:
 
 - **UI**: Manage Jenkins → System → CI Stability (the *Configure* button on the dashboard).
 - **Export / import on the dashboard** (administrators, needs configuration-as-code):
-  - *Export configuration* downloads `ci-stability.yml`;
-  - *Import configuration (YAML)* takes a file or pasted text (the full form or just `ciStability:`),
+  - *Export ▾ → Configuration (YAML)* downloads `ci-stability.yml`;
+  - *Import… → Configuration (YAML)* takes a file or pasted text (the full form or just `ciStability:`),
     replaces this plugin's configuration and saves it.
 
   Nothing else in Jenkins is touched: a document with other settings is refused, and a broken one leaves the
@@ -170,8 +172,7 @@ Phases of a feature:
 - Lead time is from the first commit to the last step's success; *from task creation* starts at the task.
 - `jira:` is optional. Without it nothing else changes: the Backlog phase and the lead time from the task are
   empty, issue keys are shown as plain text, and the dashboard says what configuring Jira adds.
-- The dashboard has a **Pull requests** tab next to the builds: per flow, for a period (this week, this month, 7
-  days, 2 weeks, 30 days, 3 months, 6 months, a year, each compared with the one before): lead time, review,
+- The dashboard's **Pull requests** tab shows, per flow, for the period (each compared with the one before): lead time, review,
   coding and branch lifetime KPIs; *where the time goes* (the median of each phase over the delivered features,
   per component); and every feature with its task, pull request, status (*In review · 2d*, *At Verified · 40m*,
   *Failed at Verified*) and a timeline bar, searchable by task, pull request, author, branch or component.
@@ -236,7 +237,7 @@ unpacks its native library into `$JENKINS_HOME/ci-stability/native`.
 
 - **Recalculate from Jenkins** re-reads every run Jenkins still keeps for the tracked jobs; stored runs that
   Jenkins already deleted are kept.
-- **Export database** downloads a consistent snapshot. **Import an exported database** merges one in: each
+- **Export ▾ → Database (SQLite)** downloads a consistent snapshot. **Import… → Database** merges one in: each
   imported run replaces the same run here, and nothing is deleted. Use it to move the history to another
   instance or to a local development Jenkins (`make import DB=…`).
 
