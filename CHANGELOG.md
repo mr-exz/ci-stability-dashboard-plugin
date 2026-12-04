@@ -5,6 +5,11 @@ Changes go under it; a new version is a new section on top. When it reaches main
 [GitHub Releases](https://github.com/mr-exz/ci-stability-dashboard-plugin/releases) with that section as the
 notes. Versions 2 to 17 were `<commit count>.v<commit hash>`; 18.0.0 is newer than all of them.
 
+## 18.1.1 (2026-12-04)
+
+- Fix: the overview failed to load ("Cannot load stats.json: metric.fmt is not a function"): the formatters
+  shared with the job page were used before they were set.
+
 ## 18.1.0 (2026-12-04)
 
 - New alert rule **Long running** (`longRunning` in a view's `alerts`, off by default): a build still running,

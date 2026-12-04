@@ -6,6 +6,12 @@
 (function () {
   "use strict";
 
+  // shared with the job page (common.js); before anything that uses them
+  var C = window.CiStability;
+  var DAY = C.DAY, fmtInt = C.fmtInt, fmtPct = C.fmtPct, fmtDur = C.fmtDur, fmtTime = C.fmtTime;
+  var colLabel = C.colLabel, colTitle = C.colTitle, esc = C.esc, el = C.el, cssVar = C.cssVar;
+  var loadPref = C.loadPref, savePref = C.savePref, tabs = C.tabs, onColumnClick = C.onColumnClick;
+
   var METRICS = [
     { key: "runs", label: "Runs", fmt: fmtInt, chart: "bar" },
     { key: "rate", label: "Success rate", fmt: fmtPct, chart: "line" },
@@ -17,12 +23,6 @@
   var VIEWS = ["charts", "table"];
   var VIEW_LABEL = { charts: "Charts", table: "Table" };
   var WEEKDAY = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
-
-  // shared with the job page (common.js)
-  var C = window.CiStability;
-  var DAY = C.DAY, fmtInt = C.fmtInt, fmtPct = C.fmtPct, fmtDur = C.fmtDur, fmtTime = C.fmtTime;
-  var colLabel = C.colLabel, colTitle = C.colTitle, esc = C.esc, el = C.el, cssVar = C.cssVar;
-  var loadPref = C.loadPref, savePref = C.savePref, tabs = C.tabs, onColumnClick = C.onColumnClick;
 
   /** The loaded model's period (server: its key, labels, KPI window and the choices). */
   var period = null;
