@@ -1117,10 +1117,11 @@ public final class StatsStore {
                 + " VALUES (?,?,?,?,?,?,?,?,?,?,?)")) {
             ps.setLong(1, r.id());
             ps.setString(2, r.job());
-            if (r.number() == null) {
+            Integer number = r.number();
+            if (number == null) {
                 ps.setNull(3, Types.INTEGER);
             } else {
-                ps.setInt(3, r.number());
+                ps.setInt(3, number);
             }
             ps.setString(4, r.kind());
             setNullable(ps, 5, r.label());
