@@ -16,6 +16,11 @@ notes. Versions 2 to 17 were `<commit count>.v<commit hash>`; 18.0.0 is newer th
   sent and failed sends, imports, configuration problems (a view or flow skipped). Repeats are counted on one
   line. Kept in memory (the newest 1000, since Jenkins started); the tab is marked when there were warnings
   or errors in the last 24 hours.
+- Charts are clickable. On the job page a click on a day (or week) of the run chart lists that period's runs,
+  and on a stage chart that stage's executions with their time; each links to the build, at its stages when
+  Pipeline Graph View is installed (`<build>/pipeline-overview/`). Builds Jenkins already deleted are shown
+  as *deleted*, without a link. On the overview, a click on a row's chart opens its job page with that
+  period's runs. Stage cells of the *All runs* grid link to the build's stages too.
 - *Export ▾* is a regular button now (was taller than the others) and closes on Escape.
 - Pull requests: a column with when each was opened and merged (or how long it has been open), and the
   table says what it lists: merged in the period or still open, with the whole time from the first commit.

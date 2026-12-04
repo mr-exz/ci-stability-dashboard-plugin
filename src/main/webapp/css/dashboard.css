@@ -475,3 +475,6 @@ td.cis-st--skip {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+.cis-runs-dialog {
+  width: min(56rem, calc(100vw - 2rem));
+}

@@ -11,7 +11,8 @@
 
   <groupId>io.jenkins.plugins</groupId>
   <artifactId>ci-stability-dashboard</artifactId>
-  <version>${revision}</version> <!-- the top "## x.y.z" of CHANGELOG.md, passed by make and CI -->
+  <version>${revision}</version>
+  <!-- the top "## x.y.z" of CHANGELOG.md, passed by make and CI -->
   <packaging>hpi</packaging>
 
   <name>CI Stability Dashboard</name>

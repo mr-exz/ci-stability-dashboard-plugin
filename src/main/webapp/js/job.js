@@ -128,7 +128,21 @@
 
   // --- charts -----------------------------------------------------------
 
-  function chart(box, model, name, cells, metric) {
+  /** Clicks anywhere in a chart's column: onPick(column index). */
+  function onColumnClick(c, onPick) {
+    if (!onPick) return;
+    c.getZr().on("click", function (e) {
+      var pt = [e.offsetX, e.offsetY];
+      if (!c.containPixel("grid", pt)) return;
+      var idx = c.convertFromPixel({ xAxisIndex: 0, yAxisIndex: 0 }, pt)[0];
+      if (idx != null && idx >= 0) onPick(Math.round(idx));
+    });
+    c.getZr().on("mousemove", function (e) {
+      c.getZr().setCursorStyle(c.containPixel("grid", [e.offsetX, e.offsetY]) ? "pointer" : "default");
+    });
+  }
+
+  function chart(box, model, name, cells, metric, onPick) {
     var text = cssVar("--text-color", "#333");
     var grid = cssVar("--light-grey", "#ddd");
     var unit = metric.fmt === fmtDur ? "min" : metric.fmt === fmtPct ? "%" : "";
@@ -146,6 +160,7 @@
           var lines = ["<b>" + esc(colTitle(model.columns[p.dataIndex])) + "</b>"];
           lines.push(esc(name) + ": <b>" + esc(cell ? metric.fmt(metric.get(cell)) : "no data") + "</b>");
           if (cell) lines.push("<span style='opacity:.7'>" + esc(cellTitle(cell)) + "</span>");
+          if (cell && onPick) lines.push("<span style='opacity:.7'>Click: the runs of this period</span>");
           return lines.join("<br/>");
         },
       },
@@ -177,7 +192,109 @@
         labelLayout: { hideOverlap: true },
       }],
     });
+    onColumnClick(c, onPick);
     return c;
+  }
+
+  // --- the runs of one period (a click on a chart) ------------------------
+
+  var DAY = 86400000;
+
+  /** [from, to) of a column (UTC). */
+  function colRange(c) {
+    var from = Date.parse(c.start + "T00:00:00Z");
+    return { from: from, to: from + (c.daily ? 1 : 7) * DAY };
+  }
+
+  function runUrl(root, r) {
+    return jobUrl(root, r.job) + r.number + "/";
+  }
+
+  /** A link to the build (or its stages), or "deleted" when Jenkins no longer has it. */
+  function runLink(root, model, r, stage) {
+    if (r.kept === false) {
+      var gone = el("span", "cis-muted", (r.branch ? r.branch + " " : "") + "#" + r.number + " (deleted)");
+      gone.title = "Jenkins no longer keeps this build: only its stored numbers remain";
+      return gone;
+    }
+    var a = el("a", "cis-job-link", (r.branch ? r.branch + " " : "") + "#" + r.number);
+    a.href = runUrl(root, r) + (stage && model.stage_page ? model.stage_page : "");
+    a.target = "_blank";
+    a.rel = "noopener";
+    a.title = stage
+      ? (model.stage_page ? "Open the stages of this build (Pipeline Graph View): " + stage : "Open the build")
+      : "Open the build";
+    return a;
+  }
+
+  var dialog = null;
+
+  function openDialog(title) {
+    if (!dialog) {
+      dialog = el("dialog", "cis-dialog cis-runs-dialog");
+      dialog.addEventListener("click", function (e) { if (e.target === dialog) dialog.close(); });
+      document.body.appendChild(dialog);
+    }
+    dialog.textContent = "";
+    var head = el("div", "cis-dialog__head");
+    head.appendChild(el("h2", null, title));
+    var close = el("button", "jenkins-button jenkins-button--tertiary", "✕");
+    close.type = "button";
+    close.title = "Close";
+    close.addEventListener("click", function () { dialog.close(); });
+    head.appendChild(close);
+    dialog.appendChild(head);
+    var body = el("div", "cis-dialog__part");
+    dialog.appendChild(body);
+    if (!dialog.open) dialog.showModal();
+    return body;
+  }
+
+  /** The lane's runs started in [from, to); with a stage, only the runs that ran it, with its time. */
+  function showRuns(root, model, lane, range, label, stage) {
+    var body = openDialog((stage ? stage : lane.name + " runs") + " · " + label);
+    var runs = lane.runs.filter(function (r) { return r.started_ms >= range.from && r.started_ms < range.to; });
+    var rows = [];
+    runs.forEach(function (r) {
+      if (!stage) {
+        rows.push({ run: r, status: r.result, ms: r.duration_ms });
+        return;
+      }
+      r.stages.forEach(function (s) {
+        if (s.name === stage) rows.push({ run: r, status: s.status, ms: s.duration_ms });
+      });
+    });
+    if (!rows.length) {
+      body.appendChild(el("p", "cis-muted", "No listed runs in this period: the page lists the newest runs of the " +
+        "period it shows (up to 500)."));
+      return;
+    }
+    var wrap = el("div", "cis-table-wrap");
+    var table = el("table", "jenkins-table jenkins-table--small cis-table");
+    var hr = el("tr");
+    [stage ? "Build (stages)" : "Build", "Started (UTC)", stage ? "Stage" : "Result", stage ? "Stage time" : "Duration"]
+      .forEach(function (h) { hr.appendChild(el("th", null, h)); });
+    var thead = el("thead");
+    thead.appendChild(hr);
+    table.appendChild(thead);
+    var tbody = el("tbody");
+    rows.forEach(function (x) {
+      var tr = el("tr");
+      var td = el("td");
+      td.appendChild(runLink(root, model, x.run, stage));
+      tr.appendChild(td);
+      tr.appendChild(el("td", "cis-muted", fmtTime(x.run.started_ms)));
+      tr.appendChild(el("td", statusClass(x.status), x.status === "NOT_EXECUTED" ? "skipped" : x.status));
+      tr.appendChild(el("td", "cis-cell", fmtDur(x.ms)));
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    body.appendChild(wrap);
+    var kept = rows.filter(function (x) { return x.run.kept !== false; }).length;
+    body.appendChild(el("p", "cis-muted cis-note", rows.length + " " + (stage ? "executions" : "runs") +
+      (kept < rows.length ? ", " + (rows.length - kept) + " of them deleted from Jenkins" : "") +
+      (stage && !model.stage_page ? ". Install Pipeline Graph View to open a build at its stages." : ".")));
   }
 
   // --- blocks -----------------------------------------------------------
@@ -296,7 +413,7 @@
   }
 
   /** Stage View across every stored run of the lane: one row per run, one column per stage. */
-  function runsGrid(root, lane, filter) {
+  function runsGrid(root, model, lane, filter) {
     var box = el("div");
     var names = lane.stages.map(function (s) { return s.name; });
     var runs = lane.runs.filter(function (r) {
@@ -324,10 +441,7 @@
       runs.slice(shown, shown + PAGE).forEach(function (r) {
         var tr = el("tr");
         var th = el("th", "cis-sticky");
-        var a = el("a", "cis-job-link", (r.branch ? r.branch + " " : "") + "#" + r.number);
-        a.href = jobUrl(root, r.job) + r.number + "/";
-        a.title = "Open the build in Jenkins (if it was not deleted yet)";
-        th.appendChild(a);
+        th.appendChild(runLink(root, model, r, null));
         tr.appendChild(th);
         tr.appendChild(el("td", statusClass(r.result), r.result));
         tr.appendChild(el("td", "cis-muted", fmtTime(r.started_ms)));
@@ -336,8 +450,19 @@
         r.stages.forEach(function (s) { if (!byName[s.name]) byName[s.name] = s; });
         names.forEach(function (n) {
           var s = byName[n];
-          var td = el("td", "cis-cell " + (s ? statusClass(s.status) : "cis-unknown"), s ? (s.status === "NOT_EXECUTED" ? "skipped" : fmtDur(s.duration_ms)) : "");
-          td.title = s ? n + ": " + s.status + " · " + fmtDur(s.duration_ms) : n + ": not in this run";
+          var text = s ? (s.status === "NOT_EXECUTED" ? "skipped" : fmtDur(s.duration_ms)) : "";
+          var td = el("td", "cis-cell " + (s ? statusClass(s.status) : "cis-unknown"));
+          if (s && r.kept !== false) {
+            var link = el("a", "cis-job-link", text);
+            link.href = runUrl(root, r) + (model.stage_page || "");
+            link.target = "_blank";
+            link.rel = "noopener";
+            td.appendChild(link);
+          } else {
+            td.textContent = text;
+          }
+          td.title = s ? n + ": " + s.status + " · " + fmtDur(s.duration_ms) + (r.kept === false ? " · build deleted from Jenkins" : "")
+            : n + ": not in this run";
           tr.appendChild(td);
         });
         tbody.appendChild(tr);
@@ -434,7 +559,10 @@
       if (hasEcharts) {
         var rbox = el("div", "cis-chart");
         body.appendChild(rbox);
-        charts.push(chart(rbox, model, lane.name, lane.cells, state.runMetric));
+        charts.push(chart(rbox, model, lane.name, lane.cells, state.runMetric, function (i) {
+          var c = model.columns[i];
+          if (c) showRuns(root, model, lane, colRange(c), colTitle(c), null);
+        }));
       } else {
         body.appendChild(periodTable(model, lane.name, [{ name: "Runs", cells: lane.cells }], state.runMetric));
       }
@@ -466,7 +594,10 @@
             var box = el("div", "cis-mini__chart");
             card.appendChild(box);
             grid.appendChild(card);
-            charts.push(chart(box, model, s.name, s.cells, state.stageMetric));
+            charts.push(chart(box, model, s.name, s.cells, state.stageMetric, function (i) {
+              var c = model.columns[i];
+              if (c) showRuns(root, model, lane, colRange(c), colTitle(c), s.name);
+            }));
           });
         } else {
           body.appendChild(periodTable(model, "Stage", lane.stages, state.stageMetric));
@@ -513,9 +644,21 @@
       if (lane.branches.length > 1) filters.appendChild(branchSel);
       filters.appendChild(resultSel);
       body.appendChild(filters);
-      body.appendChild(runsGrid(root, lane, state.filter));
+      body.appendChild(runsGrid(root, model, lane, state.filter));
     }
     draw();
+    // from the overview: job?project=...#lane=<key>&from=<ms>&to=<ms>&label=... opens those runs
+    var h = new URLSearchParams(location.hash.substring(1));
+    if (h.get("from")) {
+      var want = model.lanes.filter(function (l) { return l.key === h.get("lane"); })[0];
+      if (want && want.key !== state.lane) {
+        state.lane = want.key;
+        draw();
+      }
+      var lane = want || model.lanes.filter(function (l) { return l.key === state.lane; })[0];
+      showRuns(root, model, lane, { from: +h.get("from"), to: +h.get("to") }, h.get("label") || "", null);
+      history.replaceState(null, "", location.pathname + location.search);
+    }
   }
 
   /** The time axis, shared with the overview: "days" (30) or "weeks" (26). */
@@ -524,7 +667,10 @@
   }
 
   function load(rootEl, project, root) {
-    fetch("job.json?project=" + encodeURIComponent(project) + "&schedule=" + schedulePref(), { credentials: "same-origin", headers: { Accept: "application/json" } })
+    // opened from an overview chart at a period older than the 30 days: the 26 weeks list it
+    var from = +new URLSearchParams(location.hash.substring(1)).get("from");
+    var schedule = from && from < Date.now() - 29 * DAY ? "weeks" : schedulePref();
+    fetch("job.json?project=" + encodeURIComponent(project) + "&schedule=" + schedule, { credentials: "same-origin", headers: { Accept: "application/json" } })
       .then(function (r) {
         if (r.status === 404) throw new Error("this job is not tracked, or you cannot see it");
         if (!r.ok) throw new Error("HTTP " + r.status);

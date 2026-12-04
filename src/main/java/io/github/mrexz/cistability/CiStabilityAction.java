@@ -155,8 +155,49 @@ public class CiStabilityAction implements RootAction {
     JSONObject jobModel(@NonNull String project, long nowMs, @NonNull DashboardModel.Schedule schedule)
             throws SQLException {
         StatsStore store = StatsStore.get();
-        return JobModel.compute(
+        JSONObject model = JobModel.compute(
                 project, store.runsOf(project), store.stagesOf(project), Section.configured(), nowMs, schedule);
+        if (model != null) {
+            markKept(model);
+            // Pipeline Graph View: a run's stages and their logs at <run>/pipeline-overview/
+            var graph = Jenkins.get().getPlugin("pipeline-graph-view");
+            model.put("stage_page", graph != null && graph.getWrapper().isActive() ? "pipeline-overview/" : "");
+        }
+        return model;
+    }
+
+    /**
+     * Sets {@code kept} on every listed run: whether Jenkins still has the build (its job exists and the number is
+     * not below the job's oldest build; builds are discarded oldest first). Deleted builds are shown without a
+     * link.
+     */
+    static void markKept(@NonNull JSONObject model) {
+        Map<String, Integer> oldest = new HashMap<>();
+        JSONArray lanes = model.optJSONArray("lanes");
+        if (lanes == null) {
+            return;
+        }
+        for (int i = 0; i < lanes.size(); i++) {
+            JSONArray runs = lanes.getJSONObject(i).optJSONArray("runs");
+            if (runs == null) {
+                continue;
+            }
+            for (int k = 0; k < runs.size(); k++) {
+                JSONObject r = runs.getJSONObject(k);
+                int first = oldest.computeIfAbsent(r.getString("job"), CiStabilityAction::oldestBuild);
+                r.put("kept", first > 0 && r.getInt("number") >= first);
+            }
+        }
+    }
+
+    /** The number of the oldest build Jenkins keeps of a job; 0 when the job or all its builds are gone. */
+    private static int oldestBuild(@NonNull String job) {
+        Job<?, ?> j = Jenkins.get().getItemByFullName(job, Job.class);
+        if (j == null) {
+            return 0;
+        }
+        Run<?, ?> first = j.getFirstBuild();
+        return first == null ? 0 : first.getNumber();
     }
 
     /** The Prometheus exposition, over the runs (and alerts) the current user may see. */

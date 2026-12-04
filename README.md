@@ -41,7 +41,9 @@ keeping months of builds.
   2 weeks, 30 days (daily columns, UTC), 3 months, 6 months, a year (weekly columns, from Monday). KPIs compare
   it with the period before: the week, the month, the same number of days.
 - **Job page** (click a row): per lane the run trend, per-stage trends, the branches, and a stage grid of
-  every stored run, runs Jenkins already deleted included, linking into Jenkins.
+  every stored run, runs Jenkins already deleted included, linking into Jenkins. Click a chart's day or week
+  to list its runs (on a stage chart: that stage's executions and times), each linking to the build at its
+  stages (Pipeline Graph View) or marked *deleted*. A click on an overview chart opens this page that way.
 - **Job types**: multibranch projects, whose branches and pull requests split into lanes (Main, Release, PR,
   Dev by default), and plain jobs.
 - **JSON**: `stats.json` and `job.json?project=…` serve the same models.

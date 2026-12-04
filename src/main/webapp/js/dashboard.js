@@ -244,6 +244,30 @@
     };
   }
 
+  /** The job page with the runs of column i open: job?project=...#lane=..&from=..&to=.. */
+  function openRuns(model, project, lane, i) {
+    var c = model.columns[i];
+    if (!c || !project) return;
+    var from = Date.parse(c.start + "T00:00:00Z");
+    var to = from + (c.daily ? 1 : 7) * DAY;
+    window.location.href = "job?project=" + encodeURIComponent(project) + "#" + new URLSearchParams({
+      lane: lane, from: String(from), to: String(to), label: colTitle(c),
+    }).toString();
+  }
+
+  /** A click anywhere in a chart's column: onPick(column index); the pointer shows it is clickable. */
+  function onColumnClick(chart, onPick) {
+    chart.getZr().on("click", function (e) {
+      var pt = [e.offsetX, e.offsetY];
+      if (!chart.containPixel("grid", pt)) return;
+      var idx = chart.convertFromPixel({ xAxisIndex: 0, yAxisIndex: 0 }, pt)[0];
+      if (idx != null && idx >= 0) onPick(Math.round(idx));
+    });
+    chart.getZr().on("mousemove", function (e) {
+      chart.getZr().setCursorStyle(chart.containPixel("grid", [e.offsetX, e.offsetY]) ? "pointer" : "default");
+    });
+  }
+
   /** Charts view: one chart per row (and "All"), every value labelled. */
   function renderMultiples(body, model, section, lane, metric, charts) {
     var grid = el("div", "cis-multiples");
@@ -260,6 +284,9 @@
       grid.appendChild(card); // in the DOM before init: echarts needs the size
       var chart = echarts.init(box);
       chart.setOption(chartOption(model, metric, [makeSeries(it.label, it.cells, metric, { labels: true })], {}));
+      if (it.project && section.rows) {
+        onColumnClick(chart, function (i) { openRuns(model, it.project, lane, i); });
+      }
       charts.push(chart);
     });
   }
@@ -276,6 +303,10 @@
     }
     var chart = echarts.init(box);
     chart.setOption(chartOption(model, metric, series, { legend: true }));
+    chart.on("click", function (p) { // a point or bar of a row
+      var r = section.rows[p.seriesIndex];
+      if (r && r.project) openRuns(model, r.project, lane, p.dataIndex);
+    });
     charts.push(chart);
     body.appendChild(renderTable(model, section, lane, metric));
   }
