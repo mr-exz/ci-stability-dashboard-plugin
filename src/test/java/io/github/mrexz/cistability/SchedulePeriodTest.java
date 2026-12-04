@@ -60,6 +60,8 @@ class SchedulePeriodTest {
     void theJobPageKeepsItsSchedules() {
         assertEquals(DashboardModel.Schedule.DAYS, DashboardModel.Schedule.of(null));
         assertEquals(30, DashboardModel.Schedule.of("days").columns(NOW).size());
-        assertEquals(NOW - 7 * DashboardModel.DAY, DashboardModel.Schedule.of("weeks").window(NOW).from());
+        assertEquals(
+                NOW - 7 * DashboardModel.DAY,
+                DashboardModel.Schedule.of("weeks").window(NOW).from());
     }
 }

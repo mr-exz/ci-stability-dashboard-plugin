@@ -162,9 +162,13 @@ final class DashboardModel {
 
     /** The 1st of the month of {@code ms}, 00:00 UTC. */
     static long monthStart(long ms) {
-        java.time.LocalDate d =
-                java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneOffset.UTC).toLocalDate();
-        return d.withDayOfMonth(1).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli();
+        java.time.LocalDate d = java.time.Instant.ofEpochMilli(ms)
+                .atZone(java.time.ZoneOffset.UTC)
+                .toLocalDate();
+        return d.withDayOfMonth(1)
+                .atStartOfDay(java.time.ZoneOffset.UTC)
+                .toInstant()
+                .toEpochMilli();
     }
 
     static long dayStart(long ms) {
