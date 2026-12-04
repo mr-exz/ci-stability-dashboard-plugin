@@ -140,20 +140,20 @@ class DashboardModelTest {
     @Test
     void daysAndWeeksSchedules() {
         // NOW is a Sunday (2026-11-29)
-        List<DashboardModel.Column> days = DashboardModel.Schedule.DAYS.columns(NOW);
+        List<DashboardModel.Column> days = DashboardModel.Schedule.LAST_30.columns(NOW);
         assertEquals(30, days.size());
         assertTrue(days.stream().allMatch(DashboardModel.Column::daily));
         assertEquals(at("2026-11-29T00:00:00Z"), days.get(29).startMs(), "ends today");
         assertEquals(at("2026-10-31T00:00:00Z"), days.get(0).startMs());
 
-        List<DashboardModel.Column> weeks = DashboardModel.Schedule.WEEKS.columns(NOW);
+        List<DashboardModel.Column> weeks = DashboardModel.Schedule.LAST_180.columns(NOW);
         assertEquals(26, weeks.size());
         assertTrue(weeks.stream().noneMatch(DashboardModel.Column::daily));
         assertEquals(at("2026-11-23T00:00:00Z"), weeks.get(25).startMs(), "the current week, from Monday");
         assertTrue(weeks.get(25).contains(NOW));
 
-        assertEquals(DashboardModel.Schedule.DAYS, DashboardModel.Schedule.of(null));
-        assertEquals(DashboardModel.Schedule.WEEKS, DashboardModel.Schedule.of("weeks"));
-        assertEquals(DashboardModel.Schedule.DAYS, DashboardModel.Schedule.of("bogus"));
+        assertEquals(DashboardModel.Schedule.LAST_7, DashboardModel.Schedule.of(null));
+        assertEquals(DashboardModel.Schedule.LAST_180, DashboardModel.Schedule.of("180d"));
+        assertEquals(DashboardModel.Schedule.LAST_7, DashboardModel.Schedule.of("bogus"));
     }
 }

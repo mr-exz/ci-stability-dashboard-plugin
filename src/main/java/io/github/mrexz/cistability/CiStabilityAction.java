@@ -155,8 +155,49 @@ public class CiStabilityAction implements RootAction {
     JSONObject jobModel(@NonNull String project, long nowMs, @NonNull DashboardModel.Schedule schedule)
             throws SQLException {
         StatsStore store = StatsStore.get();
-        return JobModel.compute(
+        JSONObject model = JobModel.compute(
                 project, store.runsOf(project), store.stagesOf(project), Section.configured(), nowMs, schedule);
+        if (model != null) {
+            markKept(model);
+            // Pipeline Graph View: a run's stages and their logs at <run>/pipeline-overview/
+            var graph = Jenkins.get().getPlugin("pipeline-graph-view");
+            model.put("stage_page", graph != null && graph.getWrapper().isActive() ? "pipeline-overview/" : "");
+        }
+        return model;
+    }
+
+    /**
+     * Sets {@code kept} on every listed run: whether Jenkins still has the build (its job exists and the number is
+     * not below the job's oldest build; builds are discarded oldest first). Deleted builds are shown without a
+     * link.
+     */
+    static void markKept(@NonNull JSONObject model) {
+        Map<String, Integer> oldest = new HashMap<>();
+        JSONArray lanes = model.optJSONArray("lanes");
+        if (lanes == null) {
+            return;
+        }
+        for (int i = 0; i < lanes.size(); i++) {
+            JSONArray runs = lanes.getJSONObject(i).optJSONArray("runs");
+            if (runs == null) {
+                continue;
+            }
+            for (int k = 0; k < runs.size(); k++) {
+                JSONObject r = runs.getJSONObject(k);
+                int first = oldest.computeIfAbsent(r.getString("job"), CiStabilityAction::oldestBuild);
+                r.put("kept", first > 0 && r.getInt("number") >= first);
+            }
+        }
+    }
+
+    /** The number of the oldest build Jenkins keeps of a job; 0 when the job or all its builds are gone. */
+    private static int oldestBuild(@NonNull String job) {
+        Job<?, ?> j = Jenkins.get().getItemByFullName(job, Job.class);
+        if (j == null) {
+            return 0;
+        }
+        Run<?, ?> first = j.getFirstBuild();
+        return first == null ? 0 : first.getNumber();
     }
 
     /** The Prometheus exposition, over the runs (and alerts) the current user may see. */
@@ -172,7 +213,7 @@ public class CiStabilityAction implements RootAction {
         }
         List<StatsStore.AlertState> alerts = new ArrayList<>();
         for (StatsStore.AlertState a : store.alerts().values()) {
-            if (seen.computeIfAbsent(a.project(), CiStabilityAction::visible)) {
+            if (a.project().isEmpty() || seen.computeIfAbsent(a.project(), CiStabilityAction::visible)) {
                 alerts.add(a);
             }
         }
@@ -197,7 +238,8 @@ public class CiStabilityAction implements RootAction {
         model.put("import", importStatus());
         JSONArray alerts = new JSONArray();
         for (StatsStore.AlertState a : store.alerts().values()) {
-            if (!seen.computeIfAbsent(a.project(), CiStabilityAction::visible)) {
+            // the build queue alerts (no project) are for everyone who sees the dashboard, like Jenkins' queue
+            if (!a.project().isEmpty() && !seen.computeIfAbsent(a.project(), CiStabilityAction::visible)) {
                 continue;
             }
             JSONObject o = new JSONObject();
@@ -228,6 +270,10 @@ public class CiStabilityAction implements RootAction {
         }
         model.put("flows", FlowModel.compute(runs, store.allLinks(), cfg.flows(), nowMs, schedule, features));
         model.put("sources", PullRequestSync.get().status());
+        model.put("queue", QueueModel.compute(store, schedule, nowMs, cfg.getQueue()));
+        if (isAdmin()) {
+            model.put("log", ActivityLog.json());
+        }
         return model;
     }
 
@@ -378,6 +424,11 @@ public class CiStabilityAction implements RootAction {
     }
 
     private synchronized void setImportStatus(@NonNull String message, boolean error) {
+        if (error) {
+            ActivityLog.error("import", message);
+        } else {
+            ActivityLog.info("import", message);
+        }
         importMessage = message;
         importError = error;
         importMs = System.currentTimeMillis();
@@ -432,6 +483,9 @@ public class CiStabilityAction implements RootAction {
 
     private void rescan() {
         LOGGER.info("CI stability: recalculation started");
+        ActivityLog.info("recalculation", "started");
+        long started = System.currentTimeMillis();
+        int skipped = 0;
         int jobs = 0;
         int runs = 0;
         try (ACLContext ctx = ACL.as2(ACL.SYSTEM2)) {
@@ -449,6 +503,11 @@ public class CiStabilityAction implements RootAction {
                         }
                     } catch (RuntimeException e) { // one unreadable run must not stop the recalculation
                         LOGGER.log(Level.FINE, "CI stability: skipping " + run.getExternalizableId(), e);
+                        if (skipped++ == 0) {
+                            ActivityLog.warning(
+                                    "recalculation",
+                                    ActivityLog.withCause("skipped unreadable run " + run.getExternalizableId(), e));
+                        }
                     }
                 }
                 store.record(rows);
@@ -459,9 +518,16 @@ public class CiStabilityAction implements RootAction {
                 rescanRuns = runs;
             }
             LOGGER.log(Level.INFO, "CI stability: recalculation done, {0} jobs, {1} runs", new Object[] {jobs, runs});
+            ActivityLog.info(
+                    "recalculation",
+                    "done: " + jobs + " jobs, " + runs + " runs in "
+                            + (System.currentTimeMillis() - started) / 1000 + " s"
+                            + (skipped > 0 ? ", " + skipped + " unreadable runs skipped" : ""));
         } catch (SQLException | RuntimeException e) {
             rescanError = e.toString();
             LOGGER.log(Level.WARNING, "CI stability: recalculation failed", e);
+            ActivityLog.error(
+                    "recalculation", ActivityLog.withCause("failed after " + jobs + " jobs, " + runs + " runs", e));
         } finally {
             rescanFinishedMs = System.currentTimeMillis();
             AlertService.get().evaluateSoon();

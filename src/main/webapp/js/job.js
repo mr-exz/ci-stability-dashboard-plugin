@@ -9,80 +9,11 @@
 
   var PAGE = 100; // runs shown per "show more"
 
-  // --- formatting (same rules as the overview) ---------------------------
-
-  function fmtInt(v) {
-    return v == null ? "–" : String(v);
-  }
-  function fmtPct(v) {
-    return v == null ? "–" : (v * 100).toFixed(v === 1 ? 0 : 1) + "%";
-  }
-  function fmtDur(ms) {
-    if (ms == null) return "–";
-    var s = Math.round(ms / 1000);
-    if (s < 60) return s + "s";
-    var m = Math.floor(s / 60);
-    if (m < 60) return m + "m " + pad(s % 60) + "s";
-    return Math.floor(m / 60) + "h " + pad(m % 60) + "m";
-  }
-  function pad(n) {
-    return (n < 10 ? "0" : "") + n;
-  }
-  function fmtTime(ms) {
-    if (ms == null) return "—";
-    return new Date(ms).toISOString().replace("T", " ").replace(/:\d\d\.\d+Z$/, " UTC");
-  }
-  var WEEKDAY = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
-  function colLabel(c) {
-    var md = c.start.slice(5);
-    if (!c.daily) return "W " + md;
-    return WEEKDAY[new Date(c.start + "T00:00:00Z").getUTCDay()] + " " + md;
-  }
-  function colTitle(c) {
-    return c.daily ? "Day " + c.start + " (UTC)" : "Week starting Monday " + c.start + " (UTC)";
-  }
-  function esc(s) {
-    return String(s).replace(/[&<>"']/g, function (ch) {
-      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch];
-    });
-  }
-
-  // --- DOM / prefs ------------------------------------------------------
-
-  function el(tag, cls, text) {
-    var e = document.createElement(tag);
-    if (cls) e.className = cls;
-    if (text != null) e.textContent = text;
-    return e;
-  }
-  function cssVar(name, fallback) {
-    var v = getComputedStyle(document.body).getPropertyValue(name);
-    return v && v.trim() ? v.trim() : fallback;
-  }
-  function loadPref(key, fallback) {
-    try {
-      return window.localStorage.getItem("ci-stability." + key) || fallback;
-    } catch (e) {
-      return fallback;
-    }
-  }
-  function savePref(key, value) {
-    try {
-      window.localStorage.setItem("ci-stability." + key, value);
-    } catch (e) {
-      /* not remembered */
-    }
-  }
-  function tabs(bar, items, current, label, onPick) {
-    bar.textContent = "";
-    items.forEach(function (it) {
-      var b = el("button", "jenkins-button jenkins-button--tertiary cis-tab", label(it));
-      b.type = "button";
-      if (it === current) b.classList.add("cis-tab--active");
-      b.addEventListener("click", function () { onPick(it); });
-      bar.appendChild(b);
-    });
-  }
+  // shared with the overview (common.js); the period is the overview's too
+  var C = window.CiStability;
+  var DAY = C.DAY, fmtInt = C.fmtInt, fmtPct = C.fmtPct, fmtDur = C.fmtDur, fmtTime = C.fmtTime;
+  var colLabel = C.colLabel, colTitle = C.colTitle, colRange = C.colRange, esc = C.esc, el = C.el;
+  var cssVar = C.cssVar, loadPref = C.loadPref, savePref = C.savePref, tabs = C.tabs;
 
   // --- Jenkins links ----------------------------------------------------
 
@@ -128,7 +59,7 @@
 
   // --- charts -----------------------------------------------------------
 
-  function chart(box, model, name, cells, metric) {
+  function chart(box, model, name, cells, metric, onPick) {
     var text = cssVar("--text-color", "#333");
     var grid = cssVar("--light-grey", "#ddd");
     var unit = metric.fmt === fmtDur ? "min" : metric.fmt === fmtPct ? "%" : "";
@@ -146,6 +77,7 @@
           var lines = ["<b>" + esc(colTitle(model.columns[p.dataIndex])) + "</b>"];
           lines.push(esc(name) + ": <b>" + esc(cell ? metric.fmt(metric.get(cell)) : "no data") + "</b>");
           if (cell) lines.push("<span style='opacity:.7'>" + esc(cellTitle(cell)) + "</span>");
+          if (cell && onPick) lines.push("<span style='opacity:.7'>Click: the runs of this period</span>");
           return lines.join("<br/>");
         },
       },
@@ -177,36 +109,114 @@
         labelLayout: { hideOverlap: true },
       }],
     });
+    if (onPick) C.onColumnClick(c, onPick);
     return c;
+  }
+
+  // --- the runs of one period (a click on a chart) ------------------------
+
+  function runUrl(root, r) {
+    return jobUrl(root, r.job) + r.number + "/";
+  }
+
+  /** A link to the build (or its stages), or "deleted" when Jenkins no longer has it. */
+  function runLink(root, model, r, stage) {
+    if (r.kept === false) {
+      var gone = el("span", "cis-muted", (r.branch ? r.branch + " " : "") + "#" + r.number + " (deleted)");
+      gone.title = "Jenkins no longer keeps this build: only its stored numbers remain";
+      return gone;
+    }
+    var a = el("a", "cis-job-link", (r.branch ? r.branch + " " : "") + "#" + r.number);
+    a.href = runUrl(root, r) + (stage && model.stage_page ? model.stage_page : "");
+    a.target = "_blank";
+    a.rel = "noopener";
+    a.title = stage
+      ? (model.stage_page ? "Open the stages of this build (Pipeline Graph View): " + stage : "Open the build")
+      : "Open the build";
+    return a;
+  }
+
+  var dialog = null;
+
+  function openDialog(title) {
+    if (!dialog) {
+      dialog = el("dialog", "cis-dialog cis-runs-dialog");
+      dialog.addEventListener("click", function (e) { if (e.target === dialog) dialog.close(); });
+      document.body.appendChild(dialog);
+    }
+    dialog.textContent = "";
+    var head = el("div", "cis-dialog__head");
+    head.appendChild(el("h2", null, title));
+    var close = el("button", "jenkins-button jenkins-button--tertiary", "✕");
+    close.type = "button";
+    close.title = "Close";
+    close.addEventListener("click", function () { dialog.close(); });
+    head.appendChild(close);
+    dialog.appendChild(head);
+    var body = el("div", "cis-dialog__part");
+    dialog.appendChild(body);
+    if (!dialog.open) dialog.showModal();
+    return body;
+  }
+
+  /** The lane's runs started in [from, to); with a stage, only the runs that ran it, with its time. */
+  function showRuns(root, model, lane, range, label, stage) {
+    var body = openDialog((stage ? stage : lane.name + " runs") + " · " + label);
+    var runs = lane.runs.filter(function (r) { return r.started_ms >= range.from && r.started_ms < range.to; });
+    var rows = [];
+    runs.forEach(function (r) {
+      if (!stage) {
+        rows.push({ run: r, status: r.result, ms: r.duration_ms });
+        return;
+      }
+      r.stages.forEach(function (s) {
+        if (s.name === stage) rows.push({ run: r, status: s.status, ms: s.duration_ms });
+      });
+    });
+    if (!rows.length) {
+      body.appendChild(el("p", "cis-muted", "No listed runs in this period: the page lists the newest runs of the " +
+        "period it shows (up to 500)."));
+      return;
+    }
+    var wrap = el("div", "cis-table-wrap");
+    var table = el("table", "jenkins-table jenkins-table--small cis-table");
+    var hr = el("tr");
+    [stage ? "Build (stages)" : "Build", "Started (UTC)", stage ? "Stage" : "Result", stage ? "Stage time" : "Duration"]
+      .forEach(function (h) { hr.appendChild(el("th", null, h)); });
+    var thead = el("thead");
+    thead.appendChild(hr);
+    table.appendChild(thead);
+    var tbody = el("tbody");
+    rows.forEach(function (x) {
+      var tr = el("tr");
+      var td = el("td");
+      td.appendChild(runLink(root, model, x.run, stage));
+      tr.appendChild(td);
+      tr.appendChild(el("td", "cis-muted", fmtTime(x.run.started_ms)));
+      tr.appendChild(el("td", statusClass(x.status), x.status === "NOT_EXECUTED" ? "skipped" : x.status));
+      tr.appendChild(el("td", "cis-cell", fmtDur(x.ms)));
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    body.appendChild(wrap);
+    var kept = rows.filter(function (x) { return x.run.kept !== false; }).length;
+    body.appendChild(el("p", "cis-muted cis-note", rows.length + " " + (stage ? "executions" : "runs") +
+      (kept < rows.length ? ", " + (rows.length - kept) + " of them deleted from Jenkins" : "") +
+      (stage && !model.stage_page ? ". Install Pipeline Graph View to open a build at its stages." : ".")));
   }
 
   // --- blocks -----------------------------------------------------------
 
-  function kpiTile(label, cur, prev, fmt, betterLower, note) {
-    var tile = el("div", "cis-kpi");
-    tile.appendChild(el("div", "cis-kpi__label", label));
-    tile.appendChild(el("div", "cis-kpi__value", fmt(cur)));
-    var d = el("div", "cis-kpi__delta");
-    if (cur != null && prev != null && cur !== prev) {
-      var up = cur > prev;
-      d.textContent = (up ? "▲ " : "▼ ") + "from " + fmt(prev);
-      d.classList.add((betterLower ? !up : up) ? "cis-good" : "cis-bad");
-    } else {
-      d.textContent = prev == null ? "no data the 7 days before" : "same as the 7 days before";
-    }
-    tile.appendChild(d);
-    if (note) tile.appendChild(el("div", "cis-kpi__note", note));
-    return tile;
-  }
-
-  function kpis(lane) {
-    var c = lane.kpi.current, p = lane.kpi.previous;
+  /** KPI tiles: the period against the one before (the server's window, as on the overview). */
+  function kpis(model, lane) {
+    var c = lane.kpi.current, p = lane.kpi.previous, b = model.period.before;
     var box = el("div", "cis-kpis");
-    box.appendChild(kpiTile("Runs, 7 days", c.runs, p.runs, fmtInt, false));
-    box.appendChild(kpiTile("Success rate", c.rate, p.rate, fmtPct, false));
-    box.appendChild(kpiTile("Median", c.median, p.median, fmtDur, true, "n=" + c.n + " successful"));
-    box.appendChild(kpiTile("p90", c.p90, p.p90, fmtDur, true));
-    if (c.flaky != null) box.appendChild(kpiTile("Flaky revisions", c.flaky, p.flaky, fmtInt, true));
+    box.appendChild(C.kpiTile("Runs", c.runs, p.runs, fmtInt, false, model.period.label, b));
+    box.appendChild(C.kpiTile("Success rate", c.rate, p.rate, fmtPct, false, null, b));
+    box.appendChild(C.kpiTile("Median", c.median, p.median, fmtDur, true, "n=" + c.n + " successful", b));
+    box.appendChild(C.kpiTile("p90", c.p90, p.p90, fmtDur, true, null, b));
+    if (c.flaky != null) box.appendChild(C.kpiTile("Flaky revisions", c.flaky, p.flaky, fmtInt, true, null, b));
     return box;
   }
 
@@ -296,7 +306,7 @@
   }
 
   /** Stage View across every stored run of the lane: one row per run, one column per stage. */
-  function runsGrid(root, lane, filter) {
+  function runsGrid(root, model, lane, filter) {
     var box = el("div");
     var names = lane.stages.map(function (s) { return s.name; });
     var runs = lane.runs.filter(function (r) {
@@ -324,10 +334,7 @@
       runs.slice(shown, shown + PAGE).forEach(function (r) {
         var tr = el("tr");
         var th = el("th", "cis-sticky");
-        var a = el("a", "cis-job-link", (r.branch ? r.branch + " " : "") + "#" + r.number);
-        a.href = jobUrl(root, r.job) + r.number + "/";
-        a.title = "Open the build in Jenkins (if it was not deleted yet)";
-        th.appendChild(a);
+        th.appendChild(runLink(root, model, r, null));
         tr.appendChild(th);
         tr.appendChild(el("td", statusClass(r.result), r.result));
         tr.appendChild(el("td", "cis-muted", fmtTime(r.started_ms)));
@@ -336,8 +343,19 @@
         r.stages.forEach(function (s) { if (!byName[s.name]) byName[s.name] = s; });
         names.forEach(function (n) {
           var s = byName[n];
-          var td = el("td", "cis-cell " + (s ? statusClass(s.status) : "cis-unknown"), s ? (s.status === "NOT_EXECUTED" ? "skipped" : fmtDur(s.duration_ms)) : "");
-          td.title = s ? n + ": " + s.status + " · " + fmtDur(s.duration_ms) : n + ": not in this run";
+          var text = s ? (s.status === "NOT_EXECUTED" ? "skipped" : fmtDur(s.duration_ms)) : "";
+          var td = el("td", "cis-cell " + (s ? statusClass(s.status) : "cis-unknown"));
+          if (s && r.kept !== false) {
+            var link = el("a", "cis-job-link", text);
+            link.href = runUrl(root, r) + (model.stage_page || "");
+            link.target = "_blank";
+            link.rel = "noopener";
+            td.appendChild(link);
+          } else {
+            td.textContent = text;
+          }
+          td.title = s ? n + ": " + s.status + " · " + fmtDur(s.duration_ms) + (r.kept === false ? " · build deleted from Jenkins" : "")
+            : n + ": not in this run";
           tr.appendChild(td);
         });
         tbody.appendChild(tr);
@@ -371,20 +389,7 @@
     head.appendChild(open);
     rootEl.appendChild(head);
     rootEl.appendChild(el("p", "cis-muted", model.project + " · updated " + fmtTime(model.generated_ms)));
-    var period = el("div", "cis-controls");
-    period.appendChild(el("span", "cis-muted", "Period:"));
-    var periodBar = el("div", "cis-tabs");
-    ["days", "weeks"].forEach(function (k) {
-      var b = el("button", "jenkins-button jenkins-button--tertiary cis-tab", k === "weeks" ? "Weeks (26)" : "Days (30)");
-      b.type = "button";
-      if ((model.schedule === "weeks" ? "weeks" : "days") === k) b.classList.add("cis-tab--active");
-      b.addEventListener("click", function () {
-        savePref("schedule", k);
-        load(rootEl, model.project, root);
-      });
-      periodBar.appendChild(b);
-    });
-    period.appendChild(periodBar);
+    var period = C.periodBar(model.period, function () { load(rootEl, model.project, root); });
     rootEl.appendChild(period);
 
     if (!model.lanes.length) {
@@ -423,7 +428,7 @@
       });
       var hasEcharts = typeof echarts !== "undefined";
 
-      body.appendChild(kpis(lane));
+      body.appendChild(kpis(model, lane));
 
       // runs over time
       body.appendChild(el("h2", null, "Runs"));
@@ -434,7 +439,10 @@
       if (hasEcharts) {
         var rbox = el("div", "cis-chart");
         body.appendChild(rbox);
-        charts.push(chart(rbox, model, lane.name, lane.cells, state.runMetric));
+        charts.push(chart(rbox, model, lane.name, lane.cells, state.runMetric, function (i) {
+          var c = model.columns[i];
+          if (c) showRuns(root, model, lane, colRange(c), colTitle(c), null);
+        }));
       } else {
         body.appendChild(periodTable(model, lane.name, [{ name: "Runs", cells: lane.cells }], state.runMetric));
       }
@@ -466,7 +474,10 @@
             var box = el("div", "cis-mini__chart");
             card.appendChild(box);
             grid.appendChild(card);
-            charts.push(chart(box, model, s.name, s.cells, state.stageMetric));
+            charts.push(chart(box, model, s.name, s.cells, state.stageMetric, function (i) {
+              var c = model.columns[i];
+              if (c) showRuns(root, model, lane, colRange(c), colTitle(c), s.name);
+            }));
           });
         } else {
           body.appendChild(periodTable(model, "Stage", lane.stages, state.stageMetric));
@@ -513,18 +524,25 @@
       if (lane.branches.length > 1) filters.appendChild(branchSel);
       filters.appendChild(resultSel);
       body.appendChild(filters);
-      body.appendChild(runsGrid(root, lane, state.filter));
+      body.appendChild(runsGrid(root, model, lane, state.filter));
     }
     draw();
-  }
-
-  /** The time axis, shared with the overview: "days" (30) or "weeks" (26). */
-  function schedulePref() {
-    return loadPref("schedule", "days") === "weeks" ? "weeks" : "days";
+    // from the overview: job?project=...#lane=<key>&from=<ms>&to=<ms>&label=... opens those runs
+    var h = new URLSearchParams(location.hash.substring(1));
+    if (h.get("from")) {
+      var want = model.lanes.filter(function (l) { return l.key === h.get("lane"); })[0];
+      if (want && want.key !== state.lane) {
+        state.lane = want.key;
+        draw();
+      }
+      var lane = want || model.lanes.filter(function (l) { return l.key === state.lane; })[0];
+      showRuns(root, model, lane, { from: +h.get("from"), to: +h.get("to") }, h.get("label") || "", null);
+      history.replaceState(null, "", location.pathname + location.search);
+    }
   }
 
   function load(rootEl, project, root) {
-    fetch("job.json?project=" + encodeURIComponent(project) + "&schedule=" + schedulePref(), { credentials: "same-origin", headers: { Accept: "application/json" } })
+    fetch("job.json?project=" + encodeURIComponent(project) + "&schedule=" + encodeURIComponent(C.periodKey()), { credentials: "same-origin", headers: { Accept: "application/json" } })
       .then(function (r) {
         if (r.status === 404) throw new Error("this job is not tracked, or you cannot see it");
         if (!r.ok) throw new Error("HTTP " + r.status);

@@ -47,12 +47,13 @@
 /* Export ▾ */
 .cis-menu {
   position: relative;
+  display: inline-flex;
 }
-.cis-menu > summary {
-  list-style: none;
-  cursor: pointer;
+.cis-caret {
+  font-size: 0.75em;
+  line-height: 1;
 }
-.cis-menu > summary::-webkit-details-marker {
+.cis-menu__items[hidden] {
   display: none;
 }
 .cis-menu__items {
@@ -62,6 +63,7 @@
   display: flex;
   flex-direction: column;
   min-width: 14rem;
+  top: 100%;
   margin-top: 0.25rem;
   padding: 0.35rem;
   border: 1px solid var(--light-grey, #e5e5e5);
@@ -444,4 +446,35 @@ td.cis-st--skip {
 }
 .cis-page-tabs {
   font-size: 1.05rem;
+}
+
+/* Log */
+.cis-log__table td {
+  vertical-align: top;
+}
+.cis-log__time,
+.cis-log__level,
+.cis-log__source {
+  white-space: nowrap;
+}
+.cis-log__level {
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.cis-log__message {
+  word-break: break-word;
+}
+.cis-log__row--warning .cis-log__level {
+  color: var(--warning-color, #fe820a);
+}
+.cis-log__row--error .cis-log__level,
+.cis-log__row--error .cis-log__message {
+  color: var(--error-color, #cc0003);
+}
+.cis-feature__dates {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.cis-runs-dialog {
+  width: min(56rem, calc(100vw - 2rem));
 }

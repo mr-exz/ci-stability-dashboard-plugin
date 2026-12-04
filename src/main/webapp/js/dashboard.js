@@ -18,92 +18,14 @@
   var VIEW_LABEL = { charts: "Charts", table: "Table" };
   var WEEKDAY = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 
-  // --- formatting ---------------------------------------------------------
+  // shared with the job page (common.js)
+  var C = window.CiStability;
+  var DAY = C.DAY, fmtInt = C.fmtInt, fmtPct = C.fmtPct, fmtDur = C.fmtDur, fmtTime = C.fmtTime;
+  var colLabel = C.colLabel, colTitle = C.colTitle, esc = C.esc, el = C.el, cssVar = C.cssVar;
+  var loadPref = C.loadPref, savePref = C.savePref, tabs = C.tabs, onColumnClick = C.onColumnClick;
 
-  function fmtInt(v) {
-    return v == null ? "–" : String(v);
-  }
-  function fmtPct(v) {
-    return v == null ? "–" : (v * 100).toFixed(v === 1 ? 0 : 1) + "%";
-  }
-  function fmtDur(ms) {
-    if (ms == null) return "–";
-    var s = Math.round(ms / 1000);
-    if (s < 60) return s + "s";
-    var m = Math.floor(s / 60);
-    if (m < 60) return m + "m " + pad(s % 60) + "s";
-    var h = Math.floor(m / 60);
-    if (h < 48) return h + "h " + pad(m % 60) + "m";
-    return Math.floor(h / 24) + "d " + (h % 24) + "h";
-  }
-  function pad(n) {
-    return (n < 10 ? "0" : "") + n;
-  }
-  function fmtTime(ms) {
-    if (ms == null) return "—";
-    return new Date(ms).toISOString().replace("T", " ").replace(/:\d\d\.\d+Z$/, " UTC");
-  }
-  function colLabel(c) {
-    var md = c.start.slice(5);
-    if (!c.daily) return "W " + md;
-    var d = new Date(c.start + "T00:00:00Z");
-    return WEEKDAY[d.getUTCDay()] + " " + md;
-  }
-  function colTitle(c) {
-    return c.daily ? "Day " + c.start + " (UTC)" : "Week starting Monday " + c.start + " (UTC)";
-  }
-  function esc(s) {
-    return String(s).replace(/[&<>"']/g, function (ch) {
-      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch];
-    });
-  }
-
-  // --- DOM / prefs helpers ------------------------------------------------
-
-  function el(tag, cls, text) {
-    var e = document.createElement(tag);
-    if (cls) e.className = cls;
-    if (text != null) e.textContent = text;
-    return e;
-  }
-  function cssVar(name, fallback) {
-    var v = getComputedStyle(document.body).getPropertyValue(name);
-    return v && v.trim() ? v.trim() : fallback;
-  }
-  function loadPref(key, fallback) {
-    try {
-      return window.localStorage.getItem("ci-stability." + key) || fallback;
-    } catch (e) {
-      return fallback;
-    }
-  }
-  var DAY = 86400000;
-  // the dashboard's period: Builds (server: stats.json?schedule=) and Pull requests (here)
-  var PERIODS = ["week", "month", "7d", "14d", "30d", "90d", "180d", "365d"];
-  var PERIOD_LABEL = {
-    week: "This week", month: "This month", "7d": "7 days", "14d": "2 weeks", "30d": "30 days",
-    "90d": "3 months", "180d": "6 months", "365d": "1 year",
-  };
-  var PERIOD_BEFORE = {
-    week: "the week before", month: "the month before", "7d": "the 7 days before", "14d": "the 2 weeks before",
-    "30d": "the 30 days before", "90d": "the 3 months before", "180d": "the 6 months before", "365d": "the year before",
-  };
-
-  /** The current period's "the ... before", for the KPI deltas. */
-  var currentBefore = "the 7 days before";
-
-  function periodPref() {
-    var p = loadPref("period", "7d");
-    return PERIODS.indexOf(p) >= 0 ? p : "7d";
-  }
-
-  function savePref(key, value) {
-    try {
-      window.localStorage.setItem("ci-stability." + key, value);
-    } catch (e) {
-      /* private mode, blocked storage: the choice just is not remembered */
-    }
-  }
+  /** The loaded model's period (server: its key, labels, KPI window and the choices). */
+  var period = null;
 
   // --- cells --------------------------------------------------------------
 
@@ -129,23 +51,8 @@
 
   // --- KPI tiles ----------------------------------------------------------
 
-  function kpiTile(label, cur, prev, fmt, betterLower, note, prevLabel) {
-    var before = prevLabel || currentBefore;
-    var tile = el("div", "cis-kpi");
-    tile.appendChild(el("div", "cis-kpi__label", label));
-    tile.appendChild(el("div", "cis-kpi__value", fmt(cur)));
-    var d = el("div", "cis-kpi__delta");
-    if (cur != null && prev != null && cur !== prev) {
-      var up = cur > prev;
-      var good = betterLower ? !up : up;
-      d.textContent = (up ? "▲ " : "▼ ") + "from " + fmt(prev);
-      d.classList.add(good ? "cis-good" : "cis-bad");
-    } else {
-      d.textContent = prev == null ? "no data " + before : "same as " + before;
-    }
-    tile.appendChild(d);
-    if (note) tile.appendChild(el("div", "cis-kpi__note", note));
-    return tile;
+  function kpiTile(label, cur, prev, fmt, betterLower, note, before) {
+    return C.kpiTile(label, cur, prev, fmt, betterLower, note, before || (period && period.before));
   }
 
   function renderKpis(section) {
@@ -244,6 +151,16 @@
     };
   }
 
+  /** The job page with the runs of column i open: job?project=...#lane=..&from=..&to=.. */
+  function openRuns(model, project, lane, i) {
+    var c = model.columns[i];
+    if (!c || !project) return;
+    var r = C.colRange(c);
+    window.location.href = "job?project=" + encodeURIComponent(project) + "#" + new URLSearchParams({
+      lane: lane, from: String(r.from), to: String(r.to), label: colTitle(c),
+    }).toString();
+  }
+
   /** Charts view: one chart per row (and "All"), every value labelled. */
   function renderMultiples(body, model, section, lane, metric, charts) {
     var grid = el("div", "cis-multiples");
@@ -260,6 +177,9 @@
       grid.appendChild(card); // in the DOM before init: echarts needs the size
       var chart = echarts.init(box);
       chart.setOption(chartOption(model, metric, [makeSeries(it.label, it.cells, metric, { labels: true })], {}));
+      if (it.project && section.rows) {
+        onColumnClick(chart, function (i) { openRuns(model, it.project, lane, i); });
+      }
       charts.push(chart);
     });
   }
@@ -276,6 +196,10 @@
     }
     var chart = echarts.init(box);
     chart.setOption(chartOption(model, metric, series, { legend: true }));
+    chart.on("click", function (p) { // a point or bar of a row
+      var r = section.rows[p.seriesIndex];
+      if (r && r.project) openRuns(model, r.project, lane, p.dataIndex);
+    });
     charts.push(chart);
     body.appendChild(renderTable(model, section, lane, metric));
   }
@@ -336,17 +260,6 @@
   function hasFlaky(section, lane) {
     return section.rows.some(function (r) {
       return r[lane].some(function (c) { return c && c.flaky != null; });
-    });
-  }
-
-  function tabs(bar, items, current, label, onPick) {
-    bar.textContent = "";
-    items.forEach(function (it) {
-      var b = el("button", "jenkins-button jenkins-button--tertiary cis-tab", label(it));
-      b.type = "button";
-      if (it === current) b.classList.add("cis-tab--active");
-      b.addEventListener("click", function () { onPick(it); });
-      bar.appendChild(b);
     });
   }
 
@@ -471,7 +384,7 @@
     var weekly = model.columns.length && !model.columns[0].daily;
     legend.appendChild(document.createTextNode(
       (weekly ? "Columns: weeks (from Monday, UTC)" : "Columns: days (UTC)") +
-      "; KPI tiles: " + PERIOD_LABEL[periodPref()].toLowerCase() + ", compared with " + currentBefore + ". "));
+      "; KPI tiles: " + period.label.toLowerCase() + ", compared with " + period.before + ". "));
     legend.appendChild(el("span", "cis-unknown", "—"));
     legend.appendChild(document.createTextNode(" no recorded history · "));
     legend.appendChild(el("span", "cis-partial", "italic / faded"));
@@ -491,7 +404,7 @@
       var item = el("div", "cis-alert cis-alert--" + a.level.toLowerCase());
       item.appendChild(el("span", "cis-alert__level", a.level));
       var what = el("span", "cis-alert__what");
-      what.appendChild(jobLink(a.view + " / " + a.row, a.project));
+      what.appendChild(a.project ? jobLink(a.view + " / " + a.row, a.project) : document.createTextNode(a.view + " / " + a.row));
       what.appendChild(document.createTextNode(" · " + a.lane + " — " + a.rule + ": " + a.value));
       item.appendChild(what);
       var more = el("span", "cis-muted cis-alert__detail", a.detail + " · since " + fmtTime(a.since_ms));
@@ -501,12 +414,173 @@
     return box;
   }
 
-  var PAGES = ["builds", "prs", "alerts"];
+  var PAGES = ["builds", "prs", "queue", "alerts", "log"];
+
+  /** Queue: the build queue over the period (sampled every minute), KPIs against the period before. */
+  function renderQueue(model) {
+    var q = model.queue;
+    var box = el("div", "cis-queue");
+    if (!q.first_ms) {
+      box.appendChild(el("p", "cis-muted", "No samples yet: the build queue is sampled every minute from now on."));
+      return box;
+    }
+    var t = q.thresholds, c = q.kpi.current, p = q.kpi.previous, before = period.before;
+    var waitMin = Math.round(t.wait_ms / 60000);
+    var kpis = el("div", "cis-kpis");
+    kpis.appendChild(C.kpiTile("Most builds waiting", c.peak, p.peak, fmtInt, true, "peak, any minute", before));
+    kpis.appendChild(C.kpiTile("Builds waiting, average", c.avg, p.avg, fmtInt, true, null, before));
+    kpis.appendChild(C.kpiTile("Longest wait", c.wait_max, p.wait_max, fmtDur, true, null, before));
+    kpis.appendChild(C.kpiTile("Time with over " + t.length + " waiting", c.over_length_ms, p.over_length_ms, fmtDur, true,
+      null, before));
+    kpis.appendChild(C.kpiTile("Time with a wait over " + waitMin + "m", c.over_wait_ms, p.over_wait_ms, fmtDur, true,
+      null, before));
+    box.appendChild(kpis);
+    var bucket = q.bucket_ms >= DAY ? "day" : q.bucket_ms >= 3600000 * 2 ? (q.bucket_ms / 3600000) + " hours" : "hour";
+    box.appendChild(el("p", "cis-muted cis-note",
+      "Sampled every minute" + (q.first_ms > q.from ? " since " + fmtTime(q.first_ms) : "") + "; each point is one " +
+      bucket + " (UTC): the most builds waiting and the average, the longest wait. " +
+      (q.alerts ? "Dashed lines: the queue alert thresholds." :
+        "Queue alerts are off (Manage Jenkins → System → CI Stability → Build queue alerts); the tiles use their default thresholds.")));
+    var lenBox = el("div", "cis-chart");
+    var waitBox = el("div", "cis-chart");
+    box.appendChild(el("h3", null, "Builds waiting"));
+    box.appendChild(lenBox);
+    box.appendChild(el("h3", null, "Longest wait (minutes)"));
+    box.appendChild(waitBox);
+    var charts = [];
+    box.cisDraw = function () {
+      if (charts.length || typeof echarts === "undefined") {
+        charts.forEach(function (ch) { ch.resize(); });
+        return;
+      }
+      var text = cssVar("--text-color", "#333");
+      var grid = cssVar("--light-grey", "#ddd");
+      var warn = cssVar("--warning-color", "#fe820a");
+      var crit = cssVar("--error-color", "#cc0003");
+      function marks(warning, critical, show) {
+        if (!show) return undefined;
+        var data = [{ yAxis: warning, lineStyle: { color: warn } }];
+        if (critical > 0) data.push({ yAxis: critical, lineStyle: { color: crit } });
+        return { symbol: "none", silent: true, label: { color: text, fontSize: 10 }, lineStyle: { type: "dashed" }, data: data };
+      }
+      function option(series, unit, fmt) {
+        return {
+          animation: false,
+          textStyle: { color: text },
+          legend: { top: 0, textStyle: { color: text } },
+          tooltip: {
+            trigger: "axis",
+            confine: true,
+            formatter: function (ps) {
+              if (!ps.length) return "";
+              var lines = ["<b>" + esc(fmtTime(ps[0].value[0])) + "</b>"];
+              ps.forEach(function (x) { lines.push(x.marker + esc(x.seriesName) + ": <b>" + esc(fmt(x.value[1])) + "</b>"); });
+              return lines.join("<br/>");
+            },
+          },
+          grid: { left: 44, right: 16, top: 30, bottom: 24 },
+          xAxis: { type: "time", min: q.from, max: q.to, axisLabel: { color: text, fontSize: 10, hideOverlap: true } },
+          yAxis: { type: "value", name: unit, minInterval: 1, axisLabel: { color: text, fontSize: 10 }, splitLine: { lineStyle: { color: grid } } },
+          series: series,
+        };
+      }
+      var lc = echarts.init(lenBox);
+      lc.setOption(option([
+        { name: "Most waiting", type: "line", step: "end", showSymbol: false,
+          data: q.points.map(function (x) { return [x.t, x.max]; }),
+          markLine: marks(t.length, t.length_critical, t.length_alert) },
+        { name: "Average", type: "line", showSymbol: false, areaStyle: { opacity: 0.25 },
+          data: q.points.map(function (x) { return [x.t, x.avg]; }) },
+      ], "builds", function (v) { return String(v); }));
+      var wc = echarts.init(waitBox);
+      wc.setOption(option([
+        { name: "Longest wait", type: "line", step: "end", showSymbol: false,
+          data: q.points.map(function (x) { return [x.t, Math.round(x.wait_max / 600) / 100]; }),
+          markLine: marks(t.wait_ms / 60000, t.wait_critical_ms / 60000, t.wait_alert) },
+      ], "min", function (v) { return fmtDur(v * 60000); }));
+      charts.push(lc, wc);
+      window.addEventListener("resize", function () { charts.forEach(function (ch) { ch.resize(); }); });
+    };
+    return box;
+  }
+  var LOG_FILTERS = ["all", "problems"];
+  var LOG_FILTER_LABEL = { all: "All", problems: "Warnings and errors" };
+
+  /** Log (administrators): what the plugin did, newest first, kept in memory since Jenkins started. */
+  function renderLog(model) {
+    var entries = model.log || [];
+    var box = el("div", "cis-log");
+    var controls = el("div", "cis-controls");
+    var filterBar = el("div", "cis-tabs");
+    var search = el("input", "jenkins-input cis-search");
+    search.type = "search";
+    search.placeholder = "Source or message…";
+    var refresh = el("button", "jenkins-button", "Refresh");
+    refresh.type = "button";
+    refresh.addEventListener("click", function () { load(document.getElementById("cis-root"), false); });
+    controls.appendChild(filterBar);
+    controls.appendChild(search);
+    controls.appendChild(refresh);
+    box.appendChild(controls);
+    box.appendChild(el("p", "cis-muted cis-note",
+      "Recalculations, reads of pull requests, alerts sent, imports and configuration problems. Kept in memory: the newest " +
+      "1000 entries since Jenkins started. Details (stack traces) are in the Jenkins log, logger io.github.mrexz.cistability."));
+    var body = el("div");
+    box.appendChild(body);
+    var state = { filter: loadPref("logFilter", "all"), query: "" };
+    if (LOG_FILTERS.indexOf(state.filter) < 0) state.filter = "all";
+
+    function draw() {
+      tabs(filterBar, LOG_FILTERS, state.filter, function (v) { return LOG_FILTER_LABEL[v]; },
+        function (v) { state.filter = v; savePref("logFilter", v); draw(); });
+      var q = state.query.trim().toLowerCase();
+      var shown = entries.filter(function (e) {
+        if (state.filter === "problems" && e.level === "INFO") return false;
+        return !q || (e.source + " " + e.message).toLowerCase().indexOf(q) >= 0;
+      });
+      body.textContent = "";
+      if (!shown.length) {
+        body.appendChild(el("p", "cis-muted", entries.length ? "Nothing matches." : "Nothing logged since Jenkins started."));
+        return;
+      }
+      var wrap = el("div", "cis-table-wrap");
+      var table = el("table", "jenkins-table jenkins-table--small cis-table cis-log__table");
+      var hr = el("tr");
+      ["Time (UTC)", "Level", "Source", "Message"].forEach(function (h) { hr.appendChild(el("th", null, h)); });
+      var thead = el("thead");
+      thead.appendChild(hr);
+      table.appendChild(thead);
+      var tbody = el("tbody");
+      shown.forEach(function (e) {
+        var tr = el("tr", "cis-log__row--" + e.level.toLowerCase());
+        tr.appendChild(el("td", "cis-muted cis-log__time", fmtTime(e.at_ms)));
+        tr.appendChild(el("td", "cis-log__level", e.level));
+        tr.appendChild(el("td", "cis-log__source", e.source));
+        var msg = el("td", "cis-log__message", e.message);
+        if (e.count > 1) {
+          var rep = el("span", "cis-muted", " ×" + e.count);
+          rep.title = e.count + " times since " + fmtTime(e.first_ms);
+          msg.appendChild(rep);
+        }
+        tr.appendChild(msg);
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+      wrap.appendChild(table);
+      body.appendChild(wrap);
+    }
+    var timer = null;
+    search.addEventListener("input", function () {
+      clearTimeout(timer);
+      timer = setTimeout(function () { state.query = search.value; draw(); }, 150);
+    });
+    draw();
+    return box;
+  }
 
   function render(root, model) {
     root.textContent = "";
-    var period = periodPref();
-    currentBefore = PERIOD_BEFORE[period];
+    period = model.period;
     var header = el("div", "cis-header");
     root.appendChild(header);
     header.appendChild(renderStatus(model));
@@ -525,21 +599,20 @@
     var prFlows = (model.flows || []).filter(function (f) { return f.features; });
     var alerts = model.alerts || [];
     var critical = alerts.some(function (x) { return x.level === "CRITICAL"; });
-    var pages = PAGES.filter(function (k) { return k !== "prs" || prFlows.length; });
+    var pages = PAGES.filter(function (k) {
+      if (k === "prs") return prFlows.length > 0;
+      if (k === "log") return !!model.log; // administrators only
+      return true;
+    });
+    var dayAgo = model.generated_ms - DAY;
+    var logProblems = (model.log || []).filter(function (e) { return e.level !== "INFO" && e.at_ms >= dayAgo; });
 
     var nav = el("div", "cis-header__nav");
     var pageBar = el("div", "cis-tabs cis-page-tabs");
-    var periodBox = el("div", "cis-controls cis-header__period");
-    var periodBar = el("div", "cis-tabs");
-    periodBox.appendChild(el("span", "cis-muted", "Period"));
-    periodBox.appendChild(periodBar);
+    var periodBox = C.periodBar(model.period, function () { load(document.getElementById("cis-root"), false); });
     nav.appendChild(pageBar);
     nav.appendChild(periodBox);
     header.appendChild(nav);
-    tabs(periodBar, PERIODS, period, function (v) { return PERIOD_LABEL[v]; }, function (v) {
-      savePref("period", v);
-      load(document.getElementById("cis-root"), false);
-    });
 
     var builds = el("div");
     builds.appendChild(renderLegend(model));
@@ -559,21 +632,36 @@
     if (prFlows.length) content.prs = renderPrPage(model, prFlows);
     root.appendChild(content.alerts);
     if (content.prs) root.appendChild(content.prs);
+    if (model.log) {
+      content.log = renderLog(model);
+      root.appendChild(content.log);
+    }
+    content.queue = renderQueue(model);
+    root.appendChild(content.queue);
 
     var page = loadPref("page", "builds");
     if (pages.indexOf(page) < 0) page = "builds";
     function label(k) {
       if (k === "prs") return "Pull requests";
       if (k === "alerts") return "Alerts" + (alerts.length ? " (" + alerts.length + ")" : "");
+      if (k === "log") return "Log";
+      if (k === "queue") return "Queue";
       return "Builds";
     }
     function show() {
       tabs(pageBar, pages, page, label, function (v) { page = v; savePref("page", v); show(); });
       var alertTab = pageBar.children[pages.indexOf("alerts")];
       if (alertTab && alerts.length) alertTab.classList.add(critical ? "cis-tab--critical" : "cis-tab--warning");
+      var logTab = pageBar.children[pages.indexOf("log")];
+      if (logTab && logProblems.length) {
+        var err = logProblems.some(function (e) { return e.level === "ERROR"; });
+        logTab.classList.add(err ? "cis-tab--critical" : "cis-tab--warning");
+        logTab.title = logProblems.length + " warnings or errors in the last 24 hours";
+      }
       pages.forEach(function (k) { content[k].hidden = k !== page; });
-      periodBox.hidden = page === "alerts"; // alerts are the current state, no period
+      periodBox.hidden = page === "alerts" || page === "log"; // the current state, no period
       if (page === "builds") window.dispatchEvent(new Event("resize"));
+      if (page === "queue" && content.queue.cisDraw) content.queue.cisDraw(); // echarts needs it visible
     }
     show();
   }
@@ -705,6 +793,27 @@
     return td;
   }
 
+  function fmtDate(ms) {
+    return ms == null ? "—" : new Date(ms).toISOString().slice(0, 10);
+  }
+
+  /** When the PR was opened and merged (or declined), or how long it has been open. */
+  function datesCell(f, now) {
+    var pr = f.pr;
+    var td = el("td", "cis-feature__dates");
+    td.appendChild(document.createTextNode(fmtDate(pr.created_ms) + " → "));
+    if (pr.closed_ms != null) {
+      td.appendChild(document.createTextNode(pr.state === "MERGED" ? fmtDate(pr.closed_ms) : (pr.state || "closed").toLowerCase()));
+    } else {
+      td.appendChild(el("span", "cis-muted", "open " + fmtDur(now - pr.created_ms)));
+    }
+    var t = ["opened " + fmtTime(pr.created_ms)];
+    if (pr.first_commit_ms != null) t.unshift("first commit " + fmtTime(pr.first_commit_ms));
+    if (pr.closed_ms != null) t.push((pr.state === "MERGED" ? "merged " : "closed ") + fmtTime(pr.closed_ms));
+    td.title = t.join(" · ");
+    return td;
+  }
+
   function featureMatches(f, q, filter) {
     if (filter === "open" && ["in_review", "merged", "waiting"].indexOf(f.status) < 0) return false;
     if (filter === "delivered" && f.status !== "delivered") return false;
@@ -722,7 +831,8 @@
     var wrap = el("div", "cis-table-wrap");
     var table = el("table", "jenkins-table jenkins-table--small cis-table cis-features");
     var hr = el("tr");
-    ["Task", "Pull request", "Status", "Where the time went", state.fromTask ? "Task → done" : "Commit → done"]
+    ["Task", "Pull request", "Opened → merged (UTC)", "Status", "Where the time went",
+      state.fromTask ? "Task created → done" : "First commit → done"]
       .forEach(function (h) { hr.appendChild(el("th", null, h)); });
     var thead = el("thead");
     thead.appendChild(hr);
@@ -733,6 +843,7 @@
       var tr = el("tr");
       tr.appendChild(issueCell(f));
       tr.appendChild(prCell(f));
+      tr.appendChild(datesCell(f, now));
       var st = featureStatus(f, fs.phases);
       var std = el("td", "cis-st cis-st--" + st.cls, st.text);
       if (f.runs.length) {
@@ -761,25 +872,16 @@
     });
     table.appendChild(tbody);
     wrap.appendChild(table);
-    var note = shown.length + " of " + items.length + " features in the period";
+    var note = shown.length + " of " + items.length + " pull requests merged in the period or still open" +
+      " (the last column is the whole time, also before the period)";
     if (shown.length > MAX_FEATURE_ROWS) note += ", the newest " + MAX_FEATURE_ROWS + " shown: search to narrow";
     wrap.appendChild(el("p", "cis-muted cis-note", note));
     return wrap;
   }
 
-  /** [from, to) of a period and of the one before it (UTC, as the server's columns: weeks start on Monday). */
-  function periodRange(key, now) {
-    var d = new Date(now);
-    if (key === "week") {
-      var w = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
-      return { from: w, to: now + 1, prevFrom: w - 7 * DAY, prevTo: w };
-    }
-    if (key === "month") {
-      var m = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
-      return { from: m, to: now + 1, prevFrom: Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1), prevTo: m };
-    }
-    var n = parseInt(key, 10) * DAY;
-    return { from: now - n, to: now + 1, prevFrom: now - 2 * n, prevTo: now - n };
+  /** [from, to) of the period and of the one before it: the server's KPI window; open PRs count up to now. */
+  function periodRange(p, now) {
+    return { from: p.from, to: Math.max(p.to, now + 1), prevFrom: p.prev_from, prevTo: p.prev_to };
   }
 
   function median(a) {
@@ -840,7 +942,7 @@
   /** The "Pull requests" page: one period for every flow, a card per flow. */
   function renderPrPage(model, flows) {
     var page = el("div", "cis-pr-page");
-    var shared = { period: periodPref() };
+    var shared = { period: model.period };
     if (!flows[0].features.jira) {
       page.appendChild(el("p", "cis-muted cis-note",
         "Lead time starts at the first commit. Configure Jira (Manage Jenkins → System → CI Stability → Issues from Jira) " +
@@ -885,7 +987,7 @@
 
     function drawKpis(r) {
       var c = prStats(fs.items, r.from, r.to), p = prStats(fs.items, r.prevFrom, r.prevTo);
-      var before = PERIOD_BEFORE[shared.period];
+      var before = shared.period.before;
       var open = fs.items.filter(function (f) { return f.status === "in_review"; }).length;
       kpis.textContent = "";
       kpis.appendChild(kpiTile("First commit → " + last + ", median", median(c.lead), median(p.lead), fmtDur, true,
@@ -896,7 +998,7 @@
         "median, n=" + c.review.length, before));
       kpis.appendChild(kpiTile("Coding: first commit → PR", median(c.coding), median(p.coding), fmtDur, true, "median", before));
       kpis.appendChild(kpiTile("Branch lifetime", median(c.life), median(p.life), fmtDur, true, "first commit → merged, median", before));
-      kpis.appendChild(kpiTile("Merged", c.merged, p.merged, fmtInt, false, PERIOD_LABEL[shared.period], before));
+      kpis.appendChild(kpiTile("Merged", c.merged, p.merged, fmtInt, false, shared.period.label, before));
       kpis.appendChild(kpiTile("Open pull requests", open, null, fmtInt, true, "now", before));
     }
 
@@ -1051,7 +1153,7 @@
   }
 
   function load(root, wasRunning) {
-    var url = root.getAttribute("data-stats-url") + "?schedule=" + periodPref();
+    var url = root.getAttribute("data-stats-url") + "?schedule=" + encodeURIComponent(C.periodKey());
     fetch(url, { credentials: "same-origin", headers: { Accept: "application/json" } })
       .then(function (r) {
         if (!r.ok) throw new Error("HTTP " + r.status);
@@ -1098,11 +1200,30 @@
       if (dlg && dlg.showModal) dlg.showModal();
       target.scrollIntoView();
     }
-    // Export ▾: closes on a click elsewhere
-    document.addEventListener("click", function (e) {
-      document.querySelectorAll("details.cis-menu[open]").forEach(function (m) {
-        if (!m.contains(e.target)) m.open = false;
+    // Export ▾: a button that opens its menu; closes on a click elsewhere or Escape
+    function closeMenus(except) {
+      document.querySelectorAll("[data-cis-menu]").forEach(function (b) {
+        var m = document.getElementById(b.getAttribute("data-cis-menu"));
+        if (!m || m === except) return;
+        m.hidden = true;
+        b.setAttribute("aria-expanded", "false");
       });
+    }
+    document.querySelectorAll("[data-cis-menu]").forEach(function (b) {
+      b.addEventListener("click", function (e) {
+        e.stopPropagation();
+        var m = document.getElementById(b.getAttribute("data-cis-menu"));
+        if (!m) return;
+        closeMenus(m);
+        m.hidden = !m.hidden;
+        b.setAttribute("aria-expanded", m.hidden ? "false" : "true");
+      });
+    });
+    document.addEventListener("click", function (e) {
+      if (!e.target.closest(".cis-menu__items")) closeMenus(null);
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") closeMenus(null);
     });
   });
 })();

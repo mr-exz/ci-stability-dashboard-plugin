@@ -13,6 +13,17 @@ unclassified:
       url: "https://jira.example.com"
       credentialsId: "jira-token"                          # Secret text (PAT, Bearer) or username/password
       keyPattern: '\b(ACME|OPS)-[1-9][0-9]*\b'
+    queue:                                                 # build queue alerts, checked every minute
+      length:
+        warning: 10                                        # more builds than this waiting
+        critical: 30                                       # 0: no critical level
+      wait:
+        warningMinutes: 5                                  # a build waiting longer than this
+        criticalMinutes: 15
+      # jobs: 'components/.*'                              # optional: only builds of these jobs count
+      notify:
+        - connection: "acme-mattermost"
+          channel: "ci-alerts"
     connections:
       - mattermost:
           id: "acme-mattermost"

@@ -25,5 +25,6 @@
     </f:entry>
     <f:optionalProperty field="bitbucket" title="Pull requests from Bitbucket (feature lead time: commit, PR opened, merged)"/>
     <f:optionalProperty field="jira" title="Issues from Jira (lead time from the task's creation)"/>
+    <f:optionalProperty field="queue" title="Build queue alerts (too many builds waiting, a build waiting too long)"/>
   </f:section>
 </j:jelly>

@@ -1,0 +1,12 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
+  <f:entry title="Queue length"><f:property field="length"/></f:entry>
+  <f:entry title="Queue wait"><f:property field="wait"/></f:entry>
+  <f:entry title="Jobs" field="jobs"
+           description="Regex on the job full name of a queued build (for a Pipeline waiting for an agent: its job). Empty: everything in the queue.">
+    <f:textbox/>
+  </f:entry>
+  <f:entry title="Notify" description="Where the queue alerts go.">
+    <f:repeatableProperty field="notify" add="Add target" header="Target"/>
+  </f:entry>
+</j:jelly>

@@ -34,12 +34,18 @@ keeping months of builds.
   - **Builds**: per view, KPI tiles for the period against the one before; per lane, charts with exact values
     (or a table): runs, success rate, mean / median / p90 duration, flaky revisions; delivery flows;
   - **Pull requests** (with `bitbucket:`): see [Pull requests and tasks](#pull-requests-and-tasks);
+  - **Queue**: the build queue over the period (sampled every minute): builds waiting and the longest wait,
+    with the queue alert thresholds, and tiles against the period before.
   - **Alerts**: the active alerts; the tab is marked when any is active.
-- **Period** (Builds and Pull requests, remembered per browser): this week, this month, 7 days (default),
+  - **Log** (administrators): recalculations, reads of pull requests, alerts sent, imports and
+    configuration problems, newest first; kept in memory since Jenkins started (the newest 1000).
+- **Period** (one setting for Builds, Pull requests and the job pages, remembered per browser): this week, this month, 7 days (default),
   2 weeks, 30 days (daily columns, UTC), 3 months, 6 months, a year (weekly columns, from Monday). KPIs compare
   it with the period before: the week, the month, the same number of days.
 - **Job page** (click a row): per lane the run trend, per-stage trends, the branches, and a stage grid of
-  every stored run, runs Jenkins already deleted included, linking into Jenkins.
+  every stored run, runs Jenkins already deleted included, linking into Jenkins. Click a chart's day or week
+  to list its runs (on a stage chart: that stage's executions and times), each linking to the build at its
+  stages (Pipeline Graph View) or marked *deleted*. A click on an overview chart opens this page that way.
 - **Job types**: multibranch projects, whose branches and pull requests split into lanes (Main, Release, PR,
   Dev by default), and plain jobs.
 - **JSON**: `stats.json` and `job.json?project=…` serve the same models.
@@ -193,6 +199,28 @@ Five rules per view, and one per delivery flow, each with `enabled` and warning 
 
 A flow's lead time alerts go to the flow's own `notify` targets.
 
+**Build queue** (`queue:`, optional, for the whole Jenkins): checked every minute, alerts go to its own `notify`
+targets and show on the Alerts tab for everyone.
+
+| Rule | Measures |
+|---|---|
+| Queue length (`length`, warning 10, critical 30) | builds waiting in the queue |
+| Queue wait (`wait`, warning 5, critical 15 minutes) | the longest wait of a queued build; the message names it and why it waits (e.g. no free executor on its label). The quiet period does not count |
+
+`jobs` (a regex on the job full name; for a Pipeline waiting for an agent, its job) limits both to some jobs;
+`critical: 0` / `criticalMinutes: 0` turns the critical level off.
+
+```yaml
+unclassified:
+  ciStability:
+    queue:
+      length: {warning: 10, critical: 30}
+      wait: {warningMinutes: 5, criticalMinutes: 15}
+      notify:
+        - connection: "acme-mattermost"
+          channel: "ci-alerts"
+```
+
 Alerts are evaluated after every recorded run (debounced) and hourly. A message goes out only when an alert
 changes state (OK → WARNING → CRITICAL, and RECOVERED), never again while it holds. The first evaluation on a
 store records the states silently, so installing or importing does not flood the channel. Turning a rule off
@@ -263,18 +291,20 @@ make help     # all targets
 - **CI** (GitHub Actions, `ci.yml`): build, tests and SpotBugs on every push and pull request; the `.hpi` is
   attached to the run. The Jenkins security scan runs alongside.
   After hosting, ci.jenkins.io builds pull requests too (`Jenkinsfile`, Linux and Windows).
-- **Releases**: every merged pull request releases version `<commit count>.v<commit hash>`, the Jenkins
-  version scheme ([JEP-229](https://www.jenkins.io/doc/developer/publishing/releasing-cd/)). Release notes are
-  drafted on [GitHub Releases](https://github.com/mr-exz/ci-stability-dashboard-plugin/releases) from pull
-  request titles (grouped by label, if any). A pull request labelled `chore` or `skip-release` (Dependabot's
-  GitHub Actions updates) only updates the draft.
-  - [`CHANGELOG.md`](CHANGELOG.md): each pull request adds its lines under `## Unreleased` (the same text goes
-    in its description). A release puts that section on top of its notes and renames it to the version.
+- **Releases**: versions are plain `x.y.z`, written only as the top `## x.y.z` heading of `CHANGELOG.md`
+  (`make version` prints it; make and the workflows pass it to Maven as `-Drevision`). A push to main with a
+  version that is not released yet is released on
+  [GitHub Releases](https://github.com/mr-exz/ci-stability-dashboard-plugin/releases) (tag `x.y.z`, the `.hpi`
+  attached); any other push does nothing.
+  - Release notes are only the `## x.y.z` section of [`CHANGELOG.md`](CHANGELOG.md), up to the previous
+    version's section. Nothing is committed back to main.
   - Until hosting, `release.yml` publishes to GitHub Releases with the `.hpi` attached.
   - After hosting in the `jenkinsci` organization, `cd.yaml` takes over and publishes to the Jenkins update
     center; `release.yml` turns itself off there. `cd.yaml` releases only pull requests with a label such as
-    `enhancement`, `bug` or `dependencies`, so from then on pull requests need one.
-  - Local builds are `999999-SNAPSHOT`.
+    `enhancement`, `bug` or `dependencies`, so from then on pull requests need one. Note: `cd.yaml` needs the
+    JEP-229 version scheme (`<commit count>.v<hash>`); with plain `x.y.z`, release to the update center the
+    classic way instead (`mvn release:prepare release:perform`).
+  - A plain `mvn` without `-Drevision` builds `0.0.0-SNAPSHOT`; `make` always passes the version.
 
 ## Changelog and license
 

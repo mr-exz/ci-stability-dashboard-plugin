@@ -57,11 +57,17 @@ class SchedulePeriodTest {
     }
 
     @Test
-    void theJobPageKeepsItsSchedules() {
-        assertEquals(DashboardModel.Schedule.DAYS, DashboardModel.Schedule.of(null));
-        assertEquals(30, DashboardModel.Schedule.of("days").columns(NOW).size());
+    void onePeriodListForEveryPage() {
+        assertEquals(DashboardModel.Schedule.LAST_7, DashboardModel.Schedule.of(null));
         assertEquals(
-                NOW - 7 * DashboardModel.DAY,
-                DashboardModel.Schedule.of("weeks").window(NOW).from());
+                DashboardModel.Schedule.LAST_7, DashboardModel.Schedule.of("days"), "the old job page keys are gone");
+        net.sf.json.JSONObject p = DashboardModel.Schedule.of("week").json(NOW);
+        assertEquals("week", p.getString("key"));
+        assertEquals("This week", p.getString("label"));
+        assertEquals("the week before", p.getString("before"));
+        assertEquals(t("2026-11-30T00:00:00Z"), p.getLong("from"));
+        assertEquals(t("2026-11-23T00:00:00Z"), p.getLong("prev_from"));
+        assertEquals(8, p.getJSONArray("options").size(), "every period but the tests' mixed");
+        assertEquals("7d", p.getJSONArray("options").getJSONObject(2).getString("key"));
     }
 }

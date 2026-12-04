@@ -10,6 +10,7 @@ import io.github.mrexz.cistability.config.FlowConfig;
 import io.github.mrexz.cistability.config.FlowStepConfig;
 import io.github.mrexz.cistability.config.JiraSource;
 import io.github.mrexz.cistability.config.LaneConfig;
+import io.github.mrexz.cistability.config.QueueAlerts;
 import io.github.mrexz.cistability.config.ViewConfig;
 import io.github.mrexz.cistability.notify.Notifier;
 import java.util.ArrayList;
@@ -43,6 +44,7 @@ public class CiStabilityConfiguration extends GlobalConfiguration {
     private List<FlowConfig> flows = new ArrayList<>();
     private BitbucketSource bitbucket;
     private JiraSource jira;
+    private QueueAlerts queue;
 
     /** The views as the runtime model; rebuilt on change. */
     @CheckForNull
@@ -81,6 +83,7 @@ public class CiStabilityConfiguration extends GlobalConfiguration {
         flows = new ArrayList<>();
         bitbucket = null; // an unchecked optional block sends no key
         jira = null;
+        queue = null;
         req.bindJSON(this, json);
         changed();
         return true;
@@ -159,6 +162,18 @@ public class CiStabilityConfiguration extends GlobalConfiguration {
         changed();
     }
 
+    /** Alerts on the build queue (length, wait); null: off. */
+    @CheckForNull
+    public QueueAlerts getQueue() {
+        return queue;
+    }
+
+    @DataBoundSetter
+    public void setQueue(QueueAlerts queue) {
+        this.queue = queue;
+        changed();
+    }
+
     /** Whether runs of this project are recorded: a view or a delivery flow step takes it. */
     public boolean tracks(@NonNull String project) {
         return Section.of(sections(), project) != null || flows().stream().anyMatch(f -> f.tracks(project));
@@ -198,6 +213,7 @@ public class CiStabilityConfiguration extends GlobalConfiguration {
                 if (steps.isEmpty()) {
                     // one step is enough: with pull requests, a feature goes task -> PR -> merged & built
                     LOGGER.log(Level.WARNING, "CI stability: flow ''{0}'' needs a step", fc.getName());
+                    ActivityLog.warning("configuration", "flow '" + fc.getName() + "' skipped: it has no step");
                     continue;
                 }
                 String id = slug(fc.getName());
@@ -209,6 +225,8 @@ public class CiStabilityConfiguration extends GlobalConfiguration {
                 LOGGER.log(Level.WARNING, "CI stability: flow ''{0}'' skipped, bad regex: {1}", new Object[] {
                     fc.getName(), e.getMessage()
                 });
+                ActivityLog.warning(
+                        "configuration", "flow '" + fc.getName() + "' skipped, bad regex: " + e.getMessage());
             }
         }
         return out;
@@ -260,6 +278,8 @@ public class CiStabilityConfiguration extends GlobalConfiguration {
                 LOGGER.log(Level.WARNING, "CI stability: view ''{0}'' skipped, bad regex: {1}", new Object[] {
                     v.getName(), e.getMessage()
                 });
+                ActivityLog.warning(
+                        "configuration", "view '" + v.getName() + "' skipped, bad regex: " + e.getMessage());
             }
         }
         return out;

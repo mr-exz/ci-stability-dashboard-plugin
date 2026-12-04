@@ -33,6 +33,13 @@ final class AlertEngine {
 
     static final String FLOW_LANE = "flow";
 
+    /** The build queue rules; their keys start with {@link #QUEUE_PREFIX}. */
+    static final String QUEUE_LENGTH = "queuelength";
+
+    static final String QUEUE_WAIT = "queuewait";
+
+    static final String QUEUE_PREFIX = "queue|";
+
     private AlertEngine() {}
 
     enum Level {
@@ -105,6 +112,8 @@ final class AlertEngine {
             case "flaky" -> "Flakiness";
             case "buildtime" -> "Build time";
             case LEAD_TIME -> "Lead time";
+            case QUEUE_LENGTH -> "Queue length";
+            case QUEUE_WAIT -> "Queue wait";
             default -> rule;
         };
     }
@@ -216,6 +225,91 @@ final class AlertEngine {
             }
         }
         return out;
+    }
+
+    /** A queued build: its job (or task) name, when it entered the queue, why it still waits. */
+    record Queued(
+            @NonNull String name, long sinceMs, @NonNull String why) {}
+
+    static boolean isQueue(@NonNull String key) {
+        return key.startsWith(QUEUE_PREFIX);
+    }
+
+    /**
+     * The build queue: its length, and the longest wait, against the rules of {@code cfg}. Always a finding per
+     * enabled rule (OK included), so a recovery is noticed. Items of jobs outside {@code cfg.getJobs()} do not
+     * count.
+     */
+    @NonNull
+    static List<Finding> evaluateQueue(
+            @NonNull List<Queued> items, @NonNull io.github.mrexz.cistability.config.QueueAlerts cfg, long nowMs) {
+        java.util.regex.Pattern jobs = cfg.jobsPattern();
+        List<Queued> counted = new ArrayList<>();
+        for (Queued q : items) {
+            if (jobs == null || jobs.matcher(q.name()).matches()) {
+                counted.add(q);
+            }
+        }
+        String jobsRegex = cfg.getJobs();
+        String scope = jobsRegex == null ? "all jobs" : "jobs " + jobsRegex;
+        List<Finding> out = new ArrayList<>();
+        io.github.mrexz.cistability.alert.QueueLengthRule len = cfg.getLength();
+        if (len.isEnabled()) {
+            int n = counted.size();
+            Level level = len.getCritical() > 0 && n > len.getCritical()
+                    ? Level.CRITICAL
+                    : n > len.getWarning() ? Level.WARNING : Level.OK;
+            out.add(queueFinding(
+                    QUEUE_LENGTH,
+                    scope,
+                    level,
+                    n + (n == 1 ? " build waits" : " builds wait"),
+                    "warning over " + len.getWarning()
+                            + (len.getCritical() > 0 ? ", critical over " + len.getCritical() : "")
+                            + oldest(counted, nowMs)));
+        }
+        io.github.mrexz.cistability.alert.QueueWaitRule wait = cfg.getWait();
+        if (wait.isEnabled()) {
+            Queued longest = counted.stream()
+                    .min(Comparator.comparingLong(Queued::sinceMs))
+                    .orElse(null);
+            long ms = longest == null ? 0 : Math.max(0, nowMs - longest.sinceMs());
+            Level level = wait.getCriticalMinutes() > 0 && ms > wait.getCriticalMinutes() * 60_000L
+                    ? Level.CRITICAL
+                    : ms > wait.getWarningMinutes() * 60_000L ? Level.WARNING : Level.OK;
+            long over = counted.stream()
+                    .filter(q -> nowMs - q.sinceMs() > wait.getWarningMinutes() * 60_000L)
+                    .count();
+            out.add(queueFinding(
+                    QUEUE_WAIT,
+                    scope,
+                    level,
+                    longest == null ? "nothing waits" : minutes(ms) + " the longest wait",
+                    (longest == null ? "" : longest.name() + why(longest) + "; ")
+                            + over + " waiting over " + wait.getWarningMinutes() + "m (warning over "
+                            + wait.getWarningMinutes() + "m"
+                            + (wait.getCriticalMinutes() > 0
+                                    ? ", critical over " + wait.getCriticalMinutes() + "m"
+                                    : "")
+                            + ")"));
+        }
+        return out;
+    }
+
+    private static String oldest(List<Queued> counted, long nowMs) {
+        return counted.stream()
+                .min(Comparator.comparingLong(Queued::sinceMs))
+                .map(q -> "; waiting longest: " + q.name() + " " + minutes(Math.max(0, nowMs - q.sinceMs())) + why(q))
+                .orElse("");
+    }
+
+    private static String why(Queued q) {
+        return q.why().isEmpty() ? "" : " (" + q.why() + ")";
+    }
+
+    private static Finding queueFinding(String rule, String scope, Level level, String value, String detail) {
+        return new Finding(
+                QUEUE_PREFIX + rule, rule, "", "Jenkins", "Build queue", "queue", scope, null, level, value, detail);
     }
 
     /** The flow id of a lead time alert key, or null for another rule's key. */
