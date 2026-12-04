@@ -98,6 +98,7 @@ final class AlertEngine {
      * @param value the measured value, readable ("3 failed in a row", "86.4%")
      * @param detail context ("last: master #412 FAILURE", "threshold < 90%")
      * @param url where the message links to; null: the job page of the project (or the dashboard, the queue)
+     * @param measure the measured number and the thresholds, for the Alerts tab's charts; null: none
      */
     record Finding(
             @NonNull String key,
@@ -111,7 +112,35 @@ final class AlertEngine {
             @NonNull Level level,
             @NonNull String value,
             @NonNull String detail,
-            @CheckForNull String url) {}
+            @CheckForNull String url,
+            @CheckForNull Measure measure) {}
+
+    /**
+     * A rule's measurement as a number: the value, its warning and critical thresholds (critical NaN: none).
+     *
+     * @param unit {@code count}, {@code pct} (0–100), {@code change} (percent against before) or {@code ms}
+     * @param below the alert is below the thresholds (success rate), else above
+     */
+    record Measure(
+            double value,
+            double warning,
+            double critical,
+            @NonNull String unit,
+            boolean below) {
+
+        static Measure count(double v, double warning, double critical) {
+            return new Measure(v, warning, critical, "count", false);
+        }
+
+        static Measure ms(double v, long warningMinutes, long criticalMinutes) {
+            return new Measure(
+                    v,
+                    warningMinutes * 60_000.0,
+                    criticalMinutes > 0 ? criticalMinutes * 60_000.0 : Double.NaN,
+                    "ms",
+                    false);
+        }
+    }
 
     static String ruleTitle(@NonNull String rule) {
         return switch (rule) {
@@ -232,15 +261,33 @@ final class AlertEngine {
                         minutes(ms) + (delivered ? "" : " so far"),
                         "chain from " + from + ", " + state + " (warning over " + rule.getWarningMinutes()
                                 + "m, critical over " + rule.getCriticalMinutes() + "m)",
-                        null));
+                        null,
+                        Measure.ms(ms, rule.getWarningMinutes(), rule.getCriticalMinutes())));
             }
         }
         return out;
     }
 
-    /** A queued build: its job (or task) name, when it entered the queue, why it still waits. */
+    /**
+     * A queued item: its job (of a Pipeline's node block: the Pipeline), since when it waits for its reason, why.
+     *
+     * @param reason {@code agent}: ready, waiting for an agent (since it became ready); {@code blocked}: held by
+     *     design — no concurrent builds, throttled, ... (since it entered the queue)
+     * @param label the agent label it asks for, if any
+     * @param build the build it belongs to ("#12"), when known
+     */
     record Queued(
-            @NonNull String name, long sinceMs, @NonNull String why) {}
+            @NonNull String name,
+            long sinceMs,
+            @NonNull String why,
+            @NonNull String reason,
+            @CheckForNull String label,
+            @CheckForNull String build) {
+
+        Queued(@NonNull String name, long sinceMs, @NonNull String why) {
+            this(name, sinceMs, why, "agent", null, null);
+        }
+    }
 
     static boolean isQueue(@NonNull String key) {
         return key.startsWith(QUEUE_PREFIX);
@@ -255,14 +302,18 @@ final class AlertEngine {
     static List<Finding> evaluateQueue(
             @NonNull List<Queued> items, @NonNull io.github.mrexz.cistability.config.QueueAlerts cfg, long nowMs) {
         java.util.regex.Pattern jobs = cfg.jobsPattern();
+        Set<String> reasons = cfg.reasonSet();
         List<Queued> counted = new ArrayList<>();
         for (Queued q : items) {
-            if (jobs == null || jobs.matcher(q.name()).matches()) {
+            if ((jobs == null || jobs.matcher(q.name()).matches()) && reasons.contains(q.reason())) {
                 counted.add(q);
             }
         }
         String jobsRegex = cfg.getJobs();
-        String scope = jobsRegex == null ? "all jobs" : "jobs " + jobsRegex;
+        String what = reasons.contains("blocked")
+                ? (reasons.contains("agent") ? "waiting or blocked" : "blocked")
+                : "waiting for an agent";
+        String scope = (jobsRegex == null ? "all jobs" : "jobs " + jobsRegex) + ", " + what;
         List<Finding> out = new ArrayList<>();
         io.github.mrexz.cistability.alert.QueueLengthRule len = cfg.getLength();
         if (len.isEnabled()) {
@@ -274,10 +325,11 @@ final class AlertEngine {
                     QUEUE_LENGTH,
                     scope,
                     level,
-                    n + (n == 1 ? " build waits" : " builds wait"),
+                    n + (n == 1 ? " build waits" : " builds wait") + labels(counted),
                     "warning over " + len.getWarning()
                             + (len.getCritical() > 0 ? ", critical over " + len.getCritical() : "")
-                            + oldest(counted, nowMs)));
+                            + oldest(counted, nowMs),
+                    Measure.count(n, len.getWarning(), len.getCritical() > 0 ? len.getCritical() : Double.NaN)));
         }
         io.github.mrexz.cistability.alert.QueueWaitRule wait = cfg.getWait();
         if (wait.isEnabled()) {
@@ -296,13 +348,14 @@ final class AlertEngine {
                     scope,
                     level,
                     longest == null ? "nothing waits" : minutes(ms) + " the longest wait",
-                    (longest == null ? "" : longest.name() + why(longest) + "; ")
+                    (longest == null ? "" : describe(longest) + why(longest) + "; ")
                             + over + " waiting over " + wait.getWarningMinutes() + "m (warning over "
                             + wait.getWarningMinutes() + "m"
                             + (wait.getCriticalMinutes() > 0
                                     ? ", critical over " + wait.getCriticalMinutes() + "m"
                                     : "")
-                            + ")"));
+                            + ")",
+                    Measure.ms(ms, wait.getWarningMinutes(), wait.getCriticalMinutes())));
         }
         return out;
     }
@@ -310,15 +363,45 @@ final class AlertEngine {
     private static String oldest(List<Queued> counted, long nowMs) {
         return counted.stream()
                 .min(Comparator.comparingLong(Queued::sinceMs))
-                .map(q -> "; waiting longest: " + q.name() + " " + minutes(Math.max(0, nowMs - q.sinceMs())) + why(q))
+                .map(q ->
+                        "; waiting longest: " + describe(q) + " " + minutes(Math.max(0, nowMs - q.sinceMs())) + why(q))
                 .orElse("");
+    }
+
+    /** "promote-component #12 (node on atmo)". */
+    static String describe(@NonNull Queued q) {
+        String b = q.build() == null ? "" : " " + q.build();
+        return q.name() + b + (q.label() == null ? "" : " on " + q.label());
+    }
+
+    /** " (atmo: 5, docker: 2)": the busiest labels of the counted items. */
+    private static String labels(List<Queued> counted) {
+        Map<String, Integer> by = new LinkedHashMap<>();
+        for (Queued q : counted) {
+            if (q.label() != null) {
+                by.merge(q.label(), 1, Integer::sum);
+            }
+        }
+        if (by.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(" (");
+        by.entrySet().stream()
+                .sorted(Map.Entry.<String, Integer>comparingByValue().reversed())
+                .limit(3)
+                .forEach(e -> sb.append(sb.length() > 2 ? ", " : "")
+                        .append(e.getKey())
+                        .append(": ")
+                        .append(e.getValue()));
+        return sb.append(")").toString();
     }
 
     private static String why(Queued q) {
         return q.why().isEmpty() ? "" : " (" + q.why() + ")";
     }
 
-    private static Finding queueFinding(String rule, String scope, Level level, String value, String detail) {
+    private static Finding queueFinding(
+            String rule, String scope, Level level, String value, String detail, Measure measure) {
         return new Finding(
                 QUEUE_PREFIX + rule,
                 rule,
@@ -331,7 +414,8 @@ final class AlertEngine {
                 level,
                 value,
                 detail,
-                null);
+                null,
+                measure);
     }
 
     /** Alerts checked every minute (queue, long running): the run-based evaluation leaves them alone. */
@@ -433,7 +517,8 @@ final class AlertEngine {
                     level,
                     value,
                     detail,
-                    r.url()));
+                    r.url(),
+                    Measure.ms(ms, rule.getWarningMinutes(), rule.getCriticalMinutes())));
         }
         return out;
     }
@@ -446,10 +531,28 @@ final class AlertEngine {
     }
 
     private static Finding finding(
-            LaneKey k, String rule, @CheckForNull String job, Level level, String value, String detail) {
+            LaneKey k,
+            String rule,
+            @CheckForNull String job,
+            Level level,
+            String value,
+            String detail,
+            @CheckForNull Measure measure) {
         String key = rule + "|" + k.project() + "|" + k.lane() + (job == null ? "" : "|" + job);
         return new Finding(
-                key, rule, k.project(), k.view(), k.row(), k.lane(), k.laneName(), job, level, value, detail, null);
+                key,
+                rule,
+                k.project(),
+                k.view(),
+                k.row(),
+                k.lane(),
+                k.laneName(),
+                job,
+                level,
+                value,
+                detail,
+                null,
+                measure);
     }
 
     /** Per branch job: failed/unstable runs in a row, newest first; aborted runs are skipped. */
@@ -483,7 +586,8 @@ final class AlertEngine {
                     last.job(),
                     level,
                     streak + " failed in a row",
-                    "last: " + where + "#" + last.number() + " " + last.result()));
+                    "last: " + where + "#" + last.number() + " " + last.result(),
+                    Measure.count(streak, rule.getWarning(), rule.getCritical())));
         }
     }
 
@@ -512,7 +616,8 @@ final class AlertEngine {
                     level,
                     minutes(ms),
                     "last: " + where + "#" + last.number() + " " + last.result() + " (warning over "
-                            + rule.getWarningMinutes() + "m, critical over " + rule.getCriticalMinutes() + "m)"));
+                            + rule.getWarningMinutes() + "m, critical over " + rule.getCriticalMinutes() + "m)",
+                    Measure.ms(ms, rule.getWarningMinutes(), rule.getCriticalMinutes())));
         }
     }
 
@@ -533,7 +638,8 @@ final class AlertEngine {
                 level,
                 String.format(Locale.ROOT, "%.1f%%", pct),
                 acc.ok + " of " + decided + " runs passed in 7 days (warning below " + rule.getWarningPercent()
-                        + "%, critical below " + rule.getCriticalPercent() + "%)"));
+                        + "%, critical below " + rule.getCriticalPercent() + "%)",
+                new Measure(pct, rule.getWarningPercent(), rule.getCriticalPercent(), "pct", true)));
     }
 
     private static void duration(
@@ -562,7 +668,8 @@ final class AlertEngine {
                 level,
                 String.format(Locale.ROOT, "%+.0f%%", increase),
                 stat + " " + minutes(c) + " in the last 7 days vs " + minutes(p) + " the 7 before (n=" + cur.size()
-                        + "/" + prev.size() + ")"));
+                        + "/" + prev.size() + ")",
+                new Measure(increase, rule.getWarningPercent(), rule.getCriticalPercent(), "change", false)));
     }
 
     private static void flaky(LaneKey k, List<StatsStore.RunRow> lr, FlakyRule rule, long now, List<Finding> out) {
@@ -579,7 +686,8 @@ final class AlertEngine {
                 null,
                 level,
                 n + " flaky revisions",
-                "revisions that failed and passed on a rerun, last 7 days"));
+                "revisions that failed and passed on a rerun, last 7 days",
+                Measure.count(n, rule.getWarning(), rule.getCritical())));
     }
 
     private static List<Long> successDurations(List<StatsStore.RunRow> lr, long from, long to) {

@@ -27,6 +27,24 @@ class StatsStoreTest {
     }
 
     @Test
+    void aForeignMetaTableIsRecreated() throws Exception {
+        File db = tmp.resolve("foreign.db").toFile();
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + db.getAbsolutePath());
+                Statement st = c.createStatement()) {
+            st.executeUpdate("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)");
+            st.executeUpdate("INSERT INTO meta VALUES ('x', 'y')");
+        }
+        StatsStore store = new StatsStore(db);
+        try {
+            assertNull(store.meta(AlertService.BASELINE));
+            store.putMeta(AlertService.BASELINE, "42");
+            assertEquals("42", store.meta(AlertService.BASELINE));
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
     void importMergesAnExport() throws Exception {
         StatsStore prod = new StatsStore(tmp.resolve("prod.db").toFile());
         StatsStore local = new StatsStore(tmp.resolve("local.db").toFile());

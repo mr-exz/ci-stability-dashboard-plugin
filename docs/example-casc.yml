@@ -20,6 +20,7 @@ unclassified:
       wait:
         warningMinutes: 5                                  # a build waiting longer than this
         criticalMinutes: 15
+      reasons: "agent"                                     # which waits count: agent (no free agent), blocked (by design)
       # jobs: 'components/.*'                              # optional: only builds of these jobs count
       notify:
         - connection: "acme-mattermost"

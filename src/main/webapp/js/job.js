@@ -113,6 +113,60 @@
     return c;
   }
 
+  // --- every run as a point ------------------------------------------------
+
+  var POINT_MODES = ["day", "run"];
+
+  /** Color of a run result or stage status. */
+  function resultColor(status) {
+    if (status === "SUCCESS") return cssVar("--success-color", "#1ea64b");
+    if (status === "UNSTABLE") return cssVar("--warning-color", "#fe820a");
+    if (status === "FAILURE" || status === "FAILED") return cssVar("--error-color", "#cc0003");
+    return cssVar("--text-color-secondary", "#999"); // aborted, not built
+  }
+
+  /**
+   * One point per execution: x when the run started, y how long it (or its stage) took, colored by result. A click
+   * opens the build (its stages for a stage chart). {@code points}: [{run, ms, status}].
+   */
+  function scatter(box, root, model, points, stage) {
+    var text = cssVar("--text-color", "#333");
+    var grid = cssVar("--light-grey", "#ddd");
+    var c = echarts.init(box);
+    c.setOption({
+      animation: false,
+      textStyle: { color: text },
+      tooltip: {
+        trigger: "item",
+        confine: true,
+        formatter: function (p) {
+          var x = p.data.pt;
+          var r = x.run;
+          return "<b>" + esc((r.branch ? r.branch + " " : "") + "#" + r.number) + "</b> " + esc(x.status) + "<br/>" +
+            esc(fmtTime(r.started_ms)) + "<br/>" + (stage ? esc(stage) + ": " : "") + "<b>" + esc(fmtDur(x.ms)) + "</b>" +
+            (r.kept === false ? "<br/>(deleted in Jenkins)" : "<br/>click: open the build");
+        },
+      },
+      grid: { left: 48, right: 16, top: 12, bottom: 24 },
+      xAxis: { type: "time", min: model.period.from, max: model.period.to,
+        axisLabel: { color: text, fontSize: 10, hideOverlap: true } },
+      yAxis: { type: "value", name: "min", axisLabel: { color: text, fontSize: 10 }, splitLine: { lineStyle: { color: grid } } },
+      series: [{
+        type: "scatter",
+        symbolSize: 7,
+        data: points.map(function (x) {
+          return { value: [x.run.started_ms, Math.round(x.ms / 600) / 100], pt: x, itemStyle: { color: resultColor(x.status) } };
+        }),
+      }],
+    });
+    c.on("click", function (p) {
+      var r = p.data && p.data.pt && p.data.pt.run;
+      if (!r || r.kept === false) return;
+      window.open(runUrl(root, r) + (stage && model.stage_page ? model.stage_page : ""), "_blank", "noopener");
+    });
+    return c;
+  }
+
   // --- the runs of one period (a click on a chart) ------------------------
 
   function runUrl(root, r) {
@@ -403,6 +457,7 @@
       runMetric: RUN_METRICS[0],
       stageMetric: STAGE_METRICS[0],
       stageView: loadPref("job-stage-view", "charts"),
+      points: POINT_MODES.indexOf(loadPref("job-points", "day")) >= 0 ? loadPref("job-points", "day") : "day",
       filter: { job: null, result: "all" },
     };
     var laneBar = el("div", "cis-tabs");
@@ -432,11 +487,35 @@
 
       // runs over time
       body.appendChild(el("h2", null, "Runs"));
+      var eachRun = state.points === "run" && hasEcharts;
+      var runCtl = el("div", "cis-controls");
+      var pointTabs = el("div", "cis-tabs");
       var runTabs = el("div", "cis-tabs");
-      body.appendChild(runTabs);
-      var runMetrics = RUN_METRICS.filter(function (m) { return m.id !== "flaky" || lane.cells.some(function (c) { return c && c.flaky != null; }); });
-      tabs(runTabs, runMetrics, state.runMetric, function (m) { return m.label; }, function (m) { state.runMetric = m; draw(); });
+      runCtl.appendChild(pointTabs);
+      runCtl.appendChild(runTabs);
+      body.appendChild(runCtl);
       if (hasEcharts) {
+        tabs(pointTabs, POINT_MODES, state.points, function (v) { return v === "run" ? "Each run" : "By day"; }, function (v) {
+          state.points = v;
+          savePref("job-points", v);
+          draw();
+        });
+        pointTabs.title = "By day (or week): the period's numbers per column. Each run: one point per build, its duration, colored by result";
+      }
+      var runMetrics = RUN_METRICS.filter(function (m) { return m.id !== "flaky" || lane.cells.some(function (c) { return c && c.flaky != null; }); });
+      if (!eachRun) {
+        tabs(runTabs, runMetrics, state.runMetric, function (m) { return m.label; }, function (m) { state.runMetric = m; draw(); });
+      }
+      if (eachRun) {
+        var ebox = el("div", "cis-chart");
+        body.appendChild(ebox);
+        charts.push(scatter(ebox, root, model, lane.runs.map(function (r) {
+          return { run: r, ms: r.duration_ms, status: r.result };
+        }), null));
+        body.appendChild(el("p", "cis-muted cis-note", "Every run of the period (" + lane.runs.length +
+          (lane.runs.length >= 500 ? ": the newest 500" : "") + "): when it started, how long it took; green passed, red " +
+          "failed, orange unstable, grey aborted. Click a point to open the build."));
+      } else if (hasEcharts) {
         var rbox = el("div", "cis-chart");
         body.appendChild(rbox);
         charts.push(chart(rbox, model, lane.name, lane.cells, state.runMetric, function (i) {
@@ -464,8 +543,27 @@
           savePref("job-stage-view", v);
           draw();
         });
-        tabs(stageTabs, STAGE_METRICS, state.stageMetric, function (m) { return m.label; }, function (m) { state.stageMetric = m; draw(); });
-        if (state.stageView === "charts" && hasEcharts) {
+        if (!(eachRun && state.stageView === "charts")) {
+          tabs(stageTabs, STAGE_METRICS, state.stageMetric, function (m) { return m.label; }, function (m) { state.stageMetric = m; draw(); });
+        }
+        if (state.stageView === "charts" && eachRun) {
+          var egrid = el("div", "cis-multiples");
+          body.appendChild(egrid);
+          lane.stages.forEach(function (s) {
+            var card = el("div", "cis-mini");
+            card.appendChild(el("div", "cis-mini__title", s.name));
+            var box = el("div", "cis-mini__chart");
+            card.appendChild(box);
+            egrid.appendChild(card);
+            var pts = [];
+            lane.runs.forEach(function (r) {
+              r.stages.forEach(function (st) {
+                if (st.name === s.name && st.status !== "NOT_EXECUTED") pts.push({ run: r, ms: st.duration_ms, status: st.status });
+              });
+            });
+            charts.push(scatter(box, root, model, pts, s.name));
+          });
+        } else if (state.stageView === "charts" && hasEcharts) {
           var grid = el("div", "cis-multiples");
           body.appendChild(grid);
           lane.stages.forEach(function (s) {

@@ -76,4 +76,39 @@ class QueueAlertsTest {
         cfg.getWait().setEnabled(false);
         assertEquals(1, AlertEngine.evaluateQueue(queue(1, MIN), cfg, NOW).size());
     }
+
+    @Test
+    void blockedWaitsDoNotCountByDefault() {
+        QueueAlerts cfg = new QueueAlerts();
+        List<AlertEngine.Queued> q = new ArrayList<>();
+        for (int i = 0; i < 20; i++) { // no concurrent builds: by design
+            q.add(new AlertEngine.Queued(
+                    "promote-component", NOW - 30 * MIN, "Build #4 is already in progress", "blocked", null, null));
+        }
+        q.add(new AlertEngine.Queued(
+                "stands/vm-stand-create",
+                NOW - 6 * MIN,
+                "Waiting for next available executor on atmo",
+                "agent",
+                "atmo",
+                "#7"));
+        AlertEngine.Finding len = rule(AlertEngine.evaluateQueue(q, cfg, NOW), AlertEngine.QUEUE_LENGTH);
+        assertEquals(AlertEngine.Level.OK, len.level(), "1 waits for an agent");
+        assertEquals("1 build waits (atmo: 1)", len.value());
+        AlertEngine.Finding wait = rule(AlertEngine.evaluateQueue(q, cfg, NOW), AlertEngine.QUEUE_WAIT);
+        assertEquals(AlertEngine.Level.WARNING, wait.level());
+        assertTrue(wait.detail().startsWith("stands/vm-stand-create #7 on atmo (Waiting"), wait.detail());
+
+        cfg.setReasons("agent, blocked");
+        assertEquals(
+                AlertEngine.Level.WARNING,
+                rule(AlertEngine.evaluateQueue(q, cfg, NOW), AlertEngine.QUEUE_LENGTH)
+                        .level(),
+                "21 waiting or blocked");
+        assertEquals(
+                AlertEngine.Level.CRITICAL,
+                rule(AlertEngine.evaluateQueue(q, cfg, NOW), AlertEngine.QUEUE_WAIT)
+                        .level(),
+                "blocked for 30 minutes");
+    }
 }

@@ -233,6 +233,11 @@
 .cis-table th {
   white-space: nowrap;
 }
+/* a date header sits over its right-aligned numbers */
+.cis-table th.cis-day,
+.cis-table th.cis-week {
+  text-align: right;
+}
 .cis-table th.cis-day {
   color: var(--text-color);
 }
@@ -477,4 +482,39 @@ td.cis-st--skip {
 }
 .cis-runs-dialog {
   width: min(56rem, calc(100vw - 2rem));
+}
+
+/* Queue tab tables */
+.cis-table th.cis-num {
+  text-align: right;
+}
+.cis-queue__short td:first-child {
+  color: var(--error-color, #cc0003);
+  font-weight: 600;
+}
+.cis-queue__why {
+  max-width: 28rem;
+  white-space: normal;
+}
+
+/* Alerts: a chart per alert, the history of the period */
+.cis-alert__chart {
+  flex-basis: 100%;
+  height: 160px;
+}
+.cis-clickable {
+  cursor: pointer;
+}
+.cis-alert-history__kind {
+  white-space: nowrap;
+  font-weight: 600;
+}
+.cis-alert-history__kind--critical {
+  color: var(--error-color, #cc0003);
+}
+.cis-alert-history__kind--warning {
+  color: var(--warning-color, #fe820a);
+}
+.cis-alert-history__kind--recovered {
+  color: var(--success-color, #1ea64b);
 }

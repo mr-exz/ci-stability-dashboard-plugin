@@ -141,6 +141,21 @@ public class CiStabilityAction implements RootAction {
     }
 
     /**
+     * The URL of a job for the Queue tab's longest waits: root-relative, "" for something that is not a job (it
+     * keeps no link), null when the viewer may not see it.
+     */
+    @CheckForNull
+    static String visibleJobUrl(@NonNull String fullName) {
+        Jenkins j = Jenkins.get();
+        hudson.model.Item item = j.getItemByFullName(fullName);
+        if (item == null) {
+            // gone, or not readable by this viewer; administrators still see the name
+            return j.hasPermission(Jenkins.ADMINISTER) ? "" : null;
+        }
+        return item instanceof Job<?, ?> ? j.getRootUrlFromRequest() + item.getUrl() : "";
+    }
+
+    /**
      * Whether the current user may see the stored runs of {@code project}: they can read the Jenkins job, or —
      * for a job that no longer exists — they are an administrator. Keeps job names out of sight of users the
      * job is hidden from.
@@ -237,12 +252,15 @@ public class CiStabilityAction implements RootAction {
         model.put("rescan", rescanStatus());
         model.put("import", importStatus());
         JSONArray alerts = new JSONArray();
+        List<String> activeKeys = new ArrayList<>();
         for (StatsStore.AlertState a : store.alerts().values()) {
             // the build queue alerts (no project) are for everyone who sees the dashboard, like Jenkins' queue
             if (!a.project().isEmpty() && !seen.computeIfAbsent(a.project(), CiStabilityAction::visible)) {
                 continue;
             }
             JSONObject o = new JSONObject();
+            o.put("key", a.key());
+            activeKeys.add(a.key());
             o.put("level", a.level());
             o.put("rule", AlertEngine.ruleTitle(a.rule()));
             o.put("view", a.view());
@@ -255,6 +273,14 @@ public class CiStabilityAction implements RootAction {
             alerts.add(o);
         }
         model.put("alerts", alerts);
+        model.put(
+                "alert_history",
+                AlertsModel.compute(
+                        store,
+                        activeKeys,
+                        schedule,
+                        nowMs,
+                        project -> seen.computeIfAbsent(project, CiStabilityAction::visible)));
         // delivery flows over the runs this user may see: a chain through a hidden job stops there
         // with Bitbucket: the pull requests (and their issues) of the projects this user may see
         FeatureModel.Data features = null;
@@ -270,7 +296,8 @@ public class CiStabilityAction implements RootAction {
         }
         model.put("flows", FlowModel.compute(runs, store.allLinks(), cfg.flows(), nowMs, schedule, features));
         model.put("sources", PullRequestSync.get().status());
-        model.put("queue", QueueModel.compute(store, schedule, nowMs, cfg.getQueue()));
+        model.put(
+                "queue", QueueModel.compute(store, schedule, nowMs, cfg.getQueue(), CiStabilityAction::visibleJobUrl));
         if (isAdmin()) {
             model.put("log", ActivityLog.json());
         }

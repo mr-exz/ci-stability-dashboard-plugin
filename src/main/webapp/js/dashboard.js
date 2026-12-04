@@ -393,12 +393,15 @@
   }
 
   /** Active alerts (WARNING / CRITICAL), most recent first; each opens its job page. */
+  /** Alerts: the active ones with what they measure against their thresholds, and the history of the period. */
   function renderAlerts(model) {
     var alerts = model.alerts || [];
+    var hist = model.alert_history || { history: [], series: {} };
     var box = el("div", "cis-alerts");
+    var draws = [];
+    box.appendChild(el("h3", null, "Active"));
     if (!alerts.length) {
       box.appendChild(el("p", "cis-good cis-alerts__none", "✓ No active alerts."));
-      return box;
     }
     alerts.forEach(function (a) {
       var item = el("div", "cis-alert cis-alert--" + a.level.toLowerCase());
@@ -407,11 +410,140 @@
       what.appendChild(a.project ? jobLink(a.view + " / " + a.row, a.project) : document.createTextNode(a.view + " / " + a.row));
       what.appendChild(document.createTextNode(" · " + a.lane + " — " + a.rule + ": " + a.value));
       item.appendChild(what);
-      var more = el("span", "cis-muted cis-alert__detail", a.detail + " · since " + fmtTime(a.since_ms));
-      item.appendChild(more);
+      item.appendChild(el("span", "cis-muted cis-alert__detail", a.detail + " · since " + fmtTime(a.since_ms)));
+      var s = hist.series[a.key];
+      if (s && s.points.length) {
+        var chart = el("div", "cis-chart cis-alert__chart");
+        item.appendChild(chart);
+        draws.push(function () { return alertChart(chart, s, hist.from, hist.to); });
+      }
       box.appendChild(item);
     });
+
+    box.appendChild(el("h3", null, "Fired in the period"));
+    box.appendChild(el("p", "cis-muted cis-note",
+      "Every alert message sent: a level reached (warning, critical) or a recovery. Click a row for what the alert " +
+      "measured, with its warning (orange) and critical (red) thresholds; recorded from 18.3.0 on."));
+    if (!hist.history.length) {
+      box.appendChild(el("p", "cis-muted", "No alert fired in this period."));
+    } else {
+      var wrap = el("div", "cis-table-wrap");
+      var table = el("table", "jenkins-table jenkins-table--small cis-table cis-alert-history");
+      var thead = el("thead");
+      var hr = el("tr");
+      ["Time (UTC)", "Change", "Alert", "Detail"].forEach(function (h) { hr.appendChild(el("th", null, h)); });
+      thead.appendChild(hr);
+      table.appendChild(thead);
+      var tbody = el("tbody");
+      hist.history.forEach(function (e) {
+        var tr = el("tr", "cis-alert-history__row");
+        tr.appendChild(el("td", "cis-muted cis-log__time", fmtTime(e.at_ms)));
+        var ch = el("td", "cis-alert-history__kind cis-alert-history__kind--" + e.kind.toLowerCase(),
+          e.previous + " → " + e.kind);
+        tr.appendChild(ch);
+        tr.appendChild(el("td", null, e.subject));
+        tr.appendChild(el("td", "cis-muted", e.detail));
+        tbody.appendChild(tr);
+        var s = hist.series[e.key];
+        if (!s || !s.points.length) return;
+        tr.classList.add("cis-clickable");
+        tr.title = "Show what it measured";
+        var open = null;
+        tr.addEventListener("click", function () {
+          if (open) {
+            open.remove();
+            open = null;
+            return;
+          }
+          open = el("tr", "cis-alert-history__chart");
+          var td = el("td");
+          td.colSpan = 4;
+          var chart = el("div", "cis-chart cis-alert__chart");
+          td.appendChild(chart);
+          open.appendChild(td);
+          tr.after(open);
+          alertChart(chart, s, hist.from, hist.to, e.at_ms);
+        });
+      });
+      table.appendChild(tbody);
+      wrap.appendChild(table);
+      box.appendChild(wrap);
+    }
+    var charts = [];
+    box.cisDraw = function () {
+      if (charts.length) {
+        charts.forEach(function (c) { c.resize(); });
+        return;
+      }
+      draws.forEach(function (d) {
+        var c = d();
+        if (c) charts.push(c);
+      });
+      window.addEventListener("resize", function () { charts.forEach(function (c) { c.resize(); }); });
+    };
     return box;
+  }
+
+  /**
+   * An alert's measurement over time ([t, value, warning, critical, level] points) with its thresholds as dashed
+   * lines (they may change); the side past the warning line is shaded. {@code mark}: a moment to show (when it fired).
+   */
+  function alertChart(div, s, from, to, mark) {
+    if (typeof echarts === "undefined") return null;
+    var text = cssVar("--text-color", "#333");
+    var grid = cssVar("--light-grey", "#ddd");
+    var warn = cssVar("--warning-color", "#fe820a");
+    var crit = cssVar("--error-color", "#cc0003");
+    var ok = cssVar("--success-color", "#1ea64b");
+    var ms = s.unit === "ms";
+    function v(x) { return ms ? Math.round(x / 600) / 100 : x; }
+    function fmt(x) {
+      if (x == null) return "–";
+      if (ms) return fmtDur(x * 60000);
+      if (s.unit === "pct") return x.toFixed(1) + "%";
+      if (s.unit === "change") return (x > 0 ? "+" : "") + Math.round(x) + "%";
+      return String(Math.round(x * 100) / 100);
+    }
+    var levelColor = { OK: ok, WARNING: warn, CRITICAL: crit };
+    var pts = s.points;
+    var hasCrit = pts.some(function (p) { return p[3] != null; });
+    var series = [
+      { name: "Measured", type: "line", showSymbol: true, symbolSize: 5,
+        data: pts.map(function (p) { return { value: [p[0], v(p[1])], itemStyle: { color: levelColor[p[4]] || ok } }; }),
+        lineStyle: { color: text, width: 1.5 },
+        markLine: mark ? { symbol: "none", silent: true, label: { show: false },
+          lineStyle: { color: text, type: "solid", opacity: 0.4 }, data: [{ xAxis: mark }] } : undefined },
+      { name: "Warning", type: "line", step: "end", showSymbol: false, lineStyle: { color: warn, type: "dashed" },
+        itemStyle: { color: warn },
+        areaStyle: s.below ? undefined : { color: warn, opacity: 0.06, origin: "end" },
+        data: pts.map(function (p) { return [p[0], v(p[2])]; }) },
+    ];
+    if (hasCrit) {
+      series.push({ name: "Critical", type: "line", step: "end", showSymbol: false,
+        lineStyle: { color: crit, type: "dashed" }, itemStyle: { color: crit },
+        data: pts.map(function (p) { return [p[0], p[3] == null ? null : v(p[3])]; }) });
+    }
+    var chart = echarts.init(div);
+    chart.setOption({
+      animation: false,
+      textStyle: { color: text },
+      legend: { top: 0, textStyle: { color: text } },
+      tooltip: {
+        trigger: "axis", confine: true,
+        formatter: function (ps) {
+          if (!ps.length) return "";
+          var lines = ["<b>" + esc(fmtTime(ps[0].value[0])) + "</b>"];
+          ps.forEach(function (x) { lines.push(x.marker + esc(x.seriesName) + ": <b>" + esc(fmt(x.value[1])) + "</b>"); });
+          return lines.join("<br/>");
+        },
+      },
+      grid: { left: 48, right: 16, top: 28, bottom: 24 },
+      xAxis: { type: "time", min: from, max: to, axisLabel: { color: text, fontSize: 10, hideOverlap: true } },
+      yAxis: { type: "value", name: ms ? "min" : s.unit === "count" ? "" : "%", scale: s.unit !== "count",
+        axisLabel: { color: text, fontSize: 10 }, splitLine: { lineStyle: { color: grid } } },
+      series: series,
+    });
+    return chart;
   }
 
   var PAGES = ["builds", "prs", "queue", "alerts", "log"];
@@ -425,28 +557,49 @@
       return box;
     }
     var t = q.thresholds, c = q.kpi.current, p = q.kpi.previous, before = period.before;
-    var waitMin = Math.round(t.wait_ms / 60000);
+    var agentOnly = t.reasons.length === 1 && t.reasons[0] === "agent";
+    var waitedMin = Math.round(q.waited_ms / 60000);
     var kpis = el("div", "cis-kpis");
-    kpis.appendChild(C.kpiTile("Most builds waiting", c.peak, p.peak, fmtInt, true, "peak, any minute", before));
-    kpis.appendChild(C.kpiTile("Builds waiting, average", c.avg, p.avg, fmtInt, true, null, before));
-    kpis.appendChild(C.kpiTile("Longest wait", c.wait_max, p.wait_max, fmtDur, true, null, before));
-    kpis.appendChild(C.kpiTile("Time with over " + t.length + " waiting", c.over_length_ms, p.over_length_ms, fmtDur, true,
-      null, before));
-    kpis.appendChild(C.kpiTile("Time with a wait over " + waitMin + "m", c.over_wait_ms, p.over_wait_ms, fmtDur, true,
-      null, before));
+    kpis.appendChild(C.kpiTile("Most waiting for an agent", c.agent_peak, p.agent_peak, fmtInt, true, "any minute", before));
+    kpis.appendChild(C.kpiTile("Most in the queue", c.peak, p.peak, fmtInt, true, "agent + blocked, any minute", before));
+    kpis.appendChild(C.kpiTile("Waited for an agent", c.waited, p.waited, fmtInt, true,
+      waitedMin + "m or more, builds and node blocks", before));
+    kpis.appendChild(C.kpiTile("Agent wait, p90", c.agent_p90, p.agent_p90, fmtDur, true,
+      "median " + fmtDur(c.agent_median), before));
+    kpis.appendChild(C.kpiTile("Longest agent wait", c.agent_max, p.agent_max, fmtDur, true, null, before));
+    kpis.appendChild(C.kpiTile("Time spent waiting for agents", c.agent_total, p.agent_total, fmtDur, true,
+      "sum of those waits", before));
     box.appendChild(kpis);
+
     var bucket = q.bucket_ms >= DAY ? "day" : q.bucket_ms >= 3600000 * 2 ? (q.bucket_ms / 3600000) + " hours" : "hour";
     box.appendChild(el("p", "cis-muted cis-note",
-      "Sampled every minute" + (q.first_ms > q.from ? " since " + fmtTime(q.first_ms) : "") + "; each point is one " +
-      bucket + " (UTC): the most builds waiting and the average, the longest wait. " +
-      (q.alerts ? "Dashed lines: the queue alert thresholds." :
-        "Queue alerts are off (Manage Jenkins → System → CI Stability → Build queue alerts); the tiles use their default thresholds.")));
+      "Why a build waits: for an agent (ready to run, no free executor for its label: a capacity problem) or blocked " +
+      "(held by design: no concurrent builds, throttled). Sampled every minute" +
+      (q.first_ms > q.from ? " since " + fmtTime(q.first_ms) : "") + "; each point is one " + bucket + " (UTC). " +
+      (q.alerts ? "Dashed lines: the queue alert thresholds (they count " + t.reasons.join(" and ") + ")." :
+        "Queue alerts are off (Manage Jenkins → System → CI Stability → Build queue alerts).")));
+
     var lenBox = el("div", "cis-chart");
     var waitBox = el("div", "cis-chart");
+    var flowBox = el("div", "cis-chart");
     box.appendChild(el("h3", null, "Builds waiting"));
     box.appendChild(lenBox);
     box.appendChild(el("h3", null, "Longest wait (minutes)"));
     box.appendChild(waitBox);
+    var hasItems = !!q.items_first_ms;
+    if (hasItems) {
+      box.appendChild(el("h3", null, "Queued and started"));
+      box.appendChild(el("p", "cis-muted cis-note",
+        "How fast the queue is worked off: items that entered the queue and items that left it to run, per " + bucket +
+        "; the line: how many of them waited " + waitedMin + "m or more for an agent."));
+      box.appendChild(flowBox);
+      box.appendChild(queueLabels(q, waitedMin));
+      box.appendChild(queueLongest(q));
+    } else {
+      box.appendChild(el("p", "cis-muted", "Per-build waits (which build waited, for which label, how long) are recorded " +
+        "from this version on: the first ones show here once builds have left the queue."));
+    }
+
     var charts = [];
     box.cisDraw = function () {
       if (charts.length || typeof echarts === "undefined") {
@@ -455,6 +608,7 @@
       }
       var text = cssVar("--text-color", "#333");
       var grid = cssVar("--light-grey", "#ddd");
+      var muted = cssVar("--text-color-secondary", "#888");
       var warn = cssVar("--warning-color", "#fe820a");
       var crit = cssVar("--error-color", "#cc0003");
       function marks(warning, critical, show) {
@@ -484,25 +638,124 @@
           series: series,
         };
       }
+      function step(name, data, extra) {
+        var s = { name: name, type: "line", step: "end", showSymbol: false, data: data };
+        Object.keys(extra || {}).forEach(function (k) { s[k] = extra[k]; });
+        return s;
+      }
+      var lenMarks = marks(t.length, t.length_critical, t.length_alert);
       var lc = echarts.init(lenBox);
       lc.setOption(option([
-        { name: "Most waiting", type: "line", step: "end", showSymbol: false,
-          data: q.points.map(function (x) { return [x.t, x.max]; }),
-          markLine: marks(t.length, t.length_critical, t.length_alert) },
-        { name: "Average", type: "line", showSymbol: false, areaStyle: { opacity: 0.25 },
-          data: q.points.map(function (x) { return [x.t, x.avg]; }) },
+        step("For an agent (most)", q.points.map(function (x) { return [x.t, x.agent_max]; }),
+          { markLine: agentOnly ? lenMarks : undefined }),
+        step("In the queue (most)", q.points.map(function (x) { return [x.t, x.max]; }),
+          { lineStyle: { color: muted, type: "dotted" }, itemStyle: { color: muted }, markLine: agentOnly ? undefined : lenMarks }),
       ], "builds", function (v) { return String(v); }));
+      var waitMarks = marks(t.wait_ms / 60000, t.wait_critical_ms / 60000, t.wait_alert);
       var wc = echarts.init(waitBox);
+      function mins(ms) { return Math.round(ms / 600) / 100; }
       wc.setOption(option([
-        { name: "Longest wait", type: "line", step: "end", showSymbol: false,
-          data: q.points.map(function (x) { return [x.t, Math.round(x.wait_max / 600) / 100]; }),
-          markLine: marks(t.wait_ms / 60000, t.wait_critical_ms / 60000, t.wait_alert) },
+        step("For an agent", q.points.map(function (x) { return [x.t, mins(x.agent_wait_max)]; }),
+          { markLine: agentOnly ? waitMarks : undefined }),
+        step("Any reason", q.points.map(function (x) { return [x.t, mins(x.wait_max)]; }),
+          { lineStyle: { color: muted, type: "dotted" }, itemStyle: { color: muted }, markLine: agentOnly ? undefined : waitMarks }),
       ], "min", function (v) { return fmtDur(v * 60000); }));
       charts.push(lc, wc);
+      if (hasItems) {
+        var fc = echarts.init(flowBox);
+        fc.setOption(option([
+          { name: "Queued", type: "bar", barMaxWidth: 14, data: q.flow.map(function (x) { return [x.t, x.entered]; }) },
+          { name: "Started", type: "bar", barMaxWidth: 14, data: q.flow.map(function (x) { return [x.t, x.started]; }) },
+          step("Waited " + waitedMin + "m+ for an agent", q.flow.map(function (x) { return [x.t, x.waited]; }),
+            { lineStyle: { color: warn }, itemStyle: { color: warn } }),
+        ], "items", function (v) { return String(v); }));
+        charts.push(fc);
+      }
       window.addEventListener("resize", function () { charts.forEach(function (ch) { ch.resize(); }); });
     };
     return box;
   }
+
+  /** Per label: how often items waited for an agent, how long, when: where agents are short. */
+  function queueLabels(q, waitedMin) {
+    var box = el("div");
+    box.appendChild(el("h3", null, "Agent waits by label"));
+    if (!q.labels.length) {
+      box.appendChild(el("p", "cis-muted", "Nothing left the queue in this period."));
+      return box;
+    }
+    box.appendChild(el("p", "cis-muted cis-note",
+      "Label: what a build or a Pipeline node block asked for; (none): a build itself (a Pipeline starts without an agent). " +
+      "Waits of " + waitedMin + "m or more count; busiest hour: when most of that waiting happened (UTC)."));
+    var wrap = el("div", "cis-table-wrap");
+    var table = el("table", "jenkins-table jenkins-table--small cis-table");
+    var thead = el("thead");
+    var hr = el("tr");
+    ["Label", "Queued", "Blocked", "Waited for an agent", "Median", "p90", "Longest", "Total", "Busiest hour"].forEach(function (h, i) {
+      hr.appendChild(el("th", i ? "cis-num" : null, h));
+    });
+    thead.appendChild(hr);
+    table.appendChild(thead);
+    var tbody = el("tbody");
+    q.labels.forEach(function (r) {
+      var tr = el("tr");
+      tr.appendChild(el("td", null, r.label || "(none)"));
+      [fmtInt(r.items), fmtInt(r.blocked), fmtInt(r.waited), fmtDur(r.median), fmtDur(r.p90), fmtDur(r.max),
+        r.total ? fmtDur(r.total) : "–", r.busiest_hour == null ? "–" : (r.busiest_hour < 10 ? "0" : "") + r.busiest_hour + ":00"]
+        .forEach(function (v) { tr.appendChild(el("td", "cis-cell", v)); });
+      if (r.waited && r.p90 != null && r.p90 >= 5 * 60000) tr.classList.add("cis-queue__short");
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    box.appendChild(wrap);
+    return box;
+  }
+
+  /** The longest waits of the period: which build, for which label, how long and why. */
+  function queueLongest(q) {
+    var box = el("div");
+    box.appendChild(el("h3", null, "Longest waits"));
+    if (!q.longest.length) {
+      box.appendChild(el("p", "cis-muted", "No build waited in this period."));
+      return box;
+    }
+    var wrap = el("div", "cis-table-wrap");
+    var table = el("table", "jenkins-table jenkins-table--small cis-table");
+    var thead = el("thead");
+    var hr = el("tr");
+    [["Build", null], ["Label", null], ["For an agent", "cis-num"], ["Blocked", "cis-num"], ["Queued at (UTC)", null],
+      ["Then", null], ["Last reason", null]].forEach(function (h) { hr.appendChild(el("th", h[1], h[0])); });
+    thead.appendChild(hr);
+    table.appendChild(thead);
+    var tbody = el("tbody");
+    q.longest.forEach(function (r) {
+      var tr = el("tr");
+      var b = el("td");
+      var name = r.job + (r.number != null ? " #" + r.number : "");
+      if (r.url) {
+        var a = el("a", null, name);
+        a.href = r.url;
+        b.appendChild(a);
+      } else {
+        b.textContent = name;
+      }
+      if (r.kind === "node") b.appendChild(el("span", "cis-muted", " · node block"));
+      tr.appendChild(b);
+      tr.appendChild(el("td", null, r.label || "(none)"));
+      tr.appendChild(el("td", "cis-cell", r.agent_ms ? fmtDur(r.agent_ms) : "–"));
+      tr.appendChild(el("td", "cis-cell", r.blocked_ms ? fmtDur(r.blocked_ms) : "–"));
+      tr.appendChild(el("td", "cis-muted", fmtTime(r.entered_ms)));
+      tr.appendChild(el("td", r.started ? null : "cis-bad", r.started ? "started" : "cancelled"));
+      tr.appendChild(el("td", "cis-muted cis-queue__why", r.why || ""));
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    box.appendChild(wrap);
+    return box;
+  }
+
   var LOG_FILTERS = ["all", "problems"];
   var LOG_FILTER_LABEL = { all: "All", problems: "Warnings and errors" };
 
@@ -659,9 +912,9 @@
         logTab.title = logProblems.length + " warnings or errors in the last 24 hours";
       }
       pages.forEach(function (k) { content[k].hidden = k !== page; });
-      periodBox.hidden = page === "alerts" || page === "log"; // the current state, no period
+      periodBox.hidden = page === "log"; // the current state, no period
       if (page === "builds") window.dispatchEvent(new Event("resize"));
-      if (page === "queue" && content.queue.cisDraw) content.queue.cisDraw(); // echarts needs it visible
+      if ((page === "queue" || page === "alerts") && content[page].cisDraw) content[page].cisDraw(); // echarts needs it visible
     }
     show();
   }

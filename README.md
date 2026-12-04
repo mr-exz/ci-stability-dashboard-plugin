@@ -34,15 +34,20 @@ keeping months of builds.
   - **Builds**: per view, KPI tiles for the period against the one before; per lane, charts with exact values
     (or a table): runs, success rate, mean / median / p90 duration, flaky revisions; delivery flows;
   - **Pull requests** (with `bitbucket:`): see [Pull requests and tasks](#pull-requests-and-tasks);
-  - **Queue**: the build queue over the period (sampled every minute): builds waiting and the longest wait,
-    with the queue alert thresholds, and tiles against the period before.
-  - **Alerts**: the active alerts; the tab is marked when any is active.
+  - **Queue**: why builds wait: *for an agent* (ready, no free executor for the label: a capacity problem) or
+    *blocked* (by design: no concurrent builds, throttled). Builds waiting and the longest wait per minute,
+    queued against started (how fast the queue is worked off), agent waits per label (median, p90, longest,
+    total, busiest hour: where agents are short), and the longest waits with their build, label and reason.
+  - **Alerts**: the active alerts, each with a chart of what it measures against its warning and critical
+    thresholds; the alerts fired in the period (warning, critical, recovered), each with its chart. The tab is
+    marked when any is active.
   - **Log** (administrators): recalculations, reads of pull requests, alerts sent, imports and
     configuration problems, newest first; kept in memory since Jenkins started (the newest 1000).
 - **Period** (one setting for Builds, Pull requests and the job pages, remembered per browser): this week, this month, 7 days (default),
   2 weeks, 30 days (daily columns, UTC), 3 months, 6 months, a year (weekly columns, from Monday). KPIs compare
   it with the period before: the week, the month, the same number of days.
-- **Job page** (click a row): per lane the run trend, per-stage trends, the branches, and a stage grid of
+- **Job page** (click a row): per lane the run trend (by day, or *each run* as a point: start time, duration,
+  result; a click opens the build), per-stage trends, the branches, and a stage grid of
   every stored run, runs Jenkins already deleted included, linking into Jenkins. Click a chart's day or week
   to list its runs (on a stage chart: that stage's executions and times), each linking to the build at its
   stages (Pipeline Graph View) or marked *deleted*. A click on an overview chart opens this page that way.
@@ -201,7 +206,9 @@ Six rules per view, and one per delivery flow, each with `enabled` and warning /
 A flow's lead time alerts go to the flow's own `notify` targets.
 
 **Build queue** (`queue:`, optional, for the whole Jenkins): checked every minute, alerts go to its own `notify`
-targets and show on the Alerts tab for everyone.
+targets and show on the Alerts tab for everyone. `reasons` picks which waits count: `agent` (default: ready to
+run, no free agent) and / or `blocked` (held by design, e.g. a job without concurrent builds waiting for its
+previous build). Messages name the build, its label and the busiest labels.
 
 | Rule | Measures |
 |---|---|
@@ -217,6 +224,7 @@ unclassified:
     queue:
       length: {warning: 10, critical: 30}
       wait: {warningMinutes: 5, criticalMinutes: 15}
+      reasons: "agent"
       notify:
         - connection: "acme-mattermost"
           channel: "ci-alerts"

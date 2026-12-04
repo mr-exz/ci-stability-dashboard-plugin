@@ -5,6 +5,36 @@ Changes go under it; a new version is a new section on top. When it reaches main
 [GitHub Releases](https://github.com/mr-exz/ci-stability-dashboard-plugin/releases) with that section as the
 notes. Versions 2 to 17 were `<commit count>.v<commit hash>`; 18.0.0 is newer than all of them.
 
+## 18.3.0 (2026-12-04)
+
+- **Queue tab: why builds wait.** Each queued item is either *waiting for an agent* (ready to run, no free
+  executor for its label: a capacity problem) or *blocked* (held by design: no concurrent builds, throttled).
+  - Every item that leaves the queue is recorded: its job and build (a Pipeline's `node` block counts as its
+    build), the label, the time blocked and the time waiting for an agent, started or cancelled, and Jenkins'
+    last reason. Kept 400 days; included in export / import.
+  - Tiles: most waiting for an agent, most in the queue, items that waited for an agent (1 minute or more), the
+    p90 and longest agent wait, the total time spent waiting for agents; against the period before.
+  - Charts: builds waiting and the longest wait, for an agent against any reason; *Queued and started* per
+    hour (or day): how fast the queue is worked off.
+  - *Agent waits by label*: per label how many waited, median / p90 / longest / total wait, and the busiest hour
+    (UTC): where agents are short. *Longest waits*: the builds (linked), label, agent and blocked time, why.
+- **Alerts tab**: each active alert shows what it measures over time (at least the last 7 days) against its
+  warning (orange) and critical (red) thresholds; *Fired in the period* lists every alert message sent (warning,
+  critical, recovered; the period selector applies), and a click on one shows its chart with the moment it fired.
+  Recorded from this version on (measurements kept 90 days, messages 400).
+- Job page: **By day / Each run** for the run and stage charts. *Each run* plots every build of the period (the
+  newest 500) as a point: when it started, how long it (or the stage) took, colored by result; a click opens the
+  build (its stages for a stage chart).
+- Queue alerts count only waits for an agent by default (`reasons: "agent"`; `"agent, blocked"`: as before), so
+  a job that runs one build at a time no longer alerts. Messages name the build and its label
+  (`promote-component #12 on atmo`) and the busiest labels.
+- Fix: alerts were not evaluated ("no such column: v") when the store's `meta` table had other columns; such a
+  table is recreated when the store opens (it only holds the alert baseline).
+- Fix: a pull request whose commits Bitbucket no longer has (HTTP 404, e.g. its branch was deleted) stopped the
+  read of its whole repository on every refresh; it is now stored without commits.
+- Tables (overview and job page): the date headers are right-aligned over their numbers (were centered, half
+  a column off).
+
 ## 18.1.1 (2026-12-04)
 
 - Fix: the overview failed to load ("Cannot load stats.json: metric.fmt is not a function"): the formatters
