@@ -287,11 +287,16 @@ scrape_configs:
 
 ## Store
 
-`$JENKINS_HOME/ci-stability/stats.db` holds runs, stages, links between runs, and alert state. sqlite-jdbc
+`$JENKINS_HOME/ci-stability/stats.db` holds runs, stages, links between runs, pull requests, the queue history,
+and alert state and history. sqlite-jdbc
 unpacks its native library into `$JENKINS_HOME/ci-stability/native`.
 
-- **Recalculate from Jenkins** re-reads every run Jenkins still keeps for the tracked jobs; stored runs that
-  Jenkins already deleted are kept.
+- **Recalculate ▾ → Recalculate from Jenkins** re-reads every run Jenkins still keeps for the tracked jobs; stored
+  runs that Jenkins already deleted are kept.
+- **Recalculate ▾ → Rebuild store…** starts over with a new file (for a damaged store, or one another tool made):
+  the current file is kept as `stats-before-rebuild-<UTC time>.db`, then runs are recalculated and pull requests
+  read again. Builds Jenkins already deleted, the queue history and the alert history start empty; *Import…* of
+  the kept file merges them back.
 - **Export ▾ → Database (SQLite)** downloads a consistent snapshot. **Import… → Database** merges one in: each
   imported run replaces the same run here, and nothing is deleted. Use it to move the history to another
   instance or to a local development Jenkins (`make import DB=…`).
@@ -301,7 +306,7 @@ unpacks its native library into `$JENKINS_HOME/ci-stability/native`.
 | Permission | Allows |
 |---|---|
 | Overall/Read | the dashboard, job pages, JSON and metrics, showing only the jobs the user can read |
-| Overall/Administer | configuring, exporting and importing the configuration and the database, recalculating |
+| Overall/Administer | configuring, exporting and importing the configuration and the database, recalculating, rebuilding the store |
 
 ## Development
 

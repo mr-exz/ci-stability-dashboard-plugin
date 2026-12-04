@@ -44,12 +44,25 @@
                     title="Import an exported database or a configuration (YAML)">
               Import…
             </button>
-            <f:form method="post" action="rescan" name="rescan">
-              <button type="submit" class="jenkins-button" disabled="${it.rescanRunning ? 'disabled' : null}"
-                      title="Re-read every run Jenkins holds now for the tracked jobs and overwrite their stored rows. Rows of runs Jenkins already deleted are kept.">
-                Recalculate from Jenkins
+            <div class="cis-menu">
+              <button type="button" class="jenkins-button" data-cis-menu="cis-store-menu"
+                      aria-haspopup="true" aria-expanded="false"
+                      title="Read the stored data again from Jenkins (and Bitbucket)">
+                ${it.rescanRunning ? 'Recalculating…' : 'Recalculate'} <span class="cis-caret" aria-hidden="true">▾</span>
               </button>
-            </f:form>
+              <div class="cis-menu__items" id="cis-store-menu" hidden="hidden">
+                <f:form method="post" action="rescan" name="rescan">
+                  <button type="submit" disabled="${it.rescanRunning ? 'disabled' : null}"
+                          title="Re-read every run Jenkins holds now for the tracked jobs and overwrite their stored rows. Rows of runs Jenkins already deleted are kept.">
+                    Recalculate from Jenkins
+                  </button>
+                </f:form>
+                <button type="button" data-cis-dialog="cis-rebuild-dialog" disabled="${it.rescanRunning ? 'disabled' : null}"
+                        title="Start the store over from Jenkins and Bitbucket; the current file is kept">
+                  Rebuild store…
+                </button>
+              </div>
+            </div>
           </j:if>
         </div>
       </div>
@@ -94,6 +107,43 @@
               </div>
               <textarea name="yaml" rows="8" class="cis-import__yaml jenkins-input"
                         placeholder="…or paste YAML here (used when no file is chosen)"/>
+            </f:form>
+          </section>
+        </dialog>
+      </j:if>
+
+      <j:if test="${it.admin}">
+        <dialog id="cis-rebuild-dialog" class="cis-dialog">
+          <div class="cis-dialog__head">
+            <h2>Rebuild store</h2>
+            <button type="button" class="jenkins-button jenkins-button--tertiary" data-cis-close="cis-rebuild-dialog" title="Close">✕</button>
+          </div>
+          <section class="cis-dialog__part">
+            <p>
+              Starts the store over: for a damaged file, or one another tool made. The current file is
+              <b>kept</b> next to it as <code>stats-before-rebuild-&lt;time&gt;.db</code>; a new one gets only
+              this plugin's tables.
+            </p>
+            <table class="jenkins-table jenkins-table--small cis-rebuild__table">
+              <thead><tr><th>Data</th><th>After the rebuild</th></tr></thead>
+              <tbody>
+                <tr><td>Runs, stages, commits, links</td><td>read again from the builds Jenkins keeps now (Recalculate); <b>builds Jenkins already deleted are not</b></td></tr>
+                <tr><td>Pull requests, issues</td><td>read again from Bitbucket / Jira (the look-back)</td></tr>
+                <tr><td>Queue history, alert history and charts</td><td><b>start empty</b>: they are only recorded live</td></tr>
+                <tr><td>Active alerts</td><td>found again by the next check, without messages</td></tr>
+              </tbody>
+            </table>
+            <p class="cis-muted">
+              To keep the history: <b>Export → Database</b> first, or afterwards <b>Import…</b> the kept file
+              (download it from the Jenkins home, <code>ci-stability/</code>): its runs, queue and alert history are
+              merged back.
+            </p>
+            <f:form method="post" action="rebuild" name="rebuild">
+              <div class="cis-import__row">
+                <button type="submit" class="jenkins-button jenkins-button--primary jenkins-!-destructive-color"
+                        disabled="${it.rescanRunning ? 'disabled' : null}">Rebuild store</button>
+                <button type="button" class="jenkins-button" data-cis-close="cis-rebuild-dialog">Cancel</button>
+              </div>
             </f:form>
           </section>
         </dialog>
