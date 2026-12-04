@@ -488,11 +488,8 @@ public class AlertService {
                     List<Executor> executors = new ArrayList<>(c.getExecutors());
                     executors.addAll(c.getOneOffExecutors());
                     for (Executor e : executors) {
-                        Queue.Executable x = e.getCurrentExecutable();
-                        while (x != null && !(x instanceof Run<?, ?>)) {
-                            x = x.getParentExecutable();
-                        }
-                        if (x instanceof Run<?, ?> r && r.isBuilding()) {
+                        Run<?, ?> r = runOf(e.getCurrentExecutable());
+                        if (r != null && r.isBuilding()) {
                             runs.putIfAbsent(r.getExternalizableId(), r);
                         }
                     }
@@ -517,6 +514,17 @@ public class AlertService {
                 }
                 return out;
             }
+        }
+
+        /** The build an executable belongs to: itself, or up its parents (a Pipeline's {@code node} block). */
+        @edu.umd.cs.findbugs.annotations.CheckForNull
+        private static Run<?, ?> runOf(@edu.umd.cs.findbugs.annotations.CheckForNull Queue.Executable x) {
+            for (Queue.Executable e = x; e != null; e = e.getParentExecutable()) {
+                if (e instanceof Run<?, ?> r) {
+                    return r;
+                }
+            }
+            return null;
         }
 
         /** The stages of a running Pipeline so far; empty when the flow graph cannot be read. */
