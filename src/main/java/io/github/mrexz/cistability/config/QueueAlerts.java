@@ -10,7 +10,10 @@ import hudson.util.FormValidation;
 import io.github.mrexz.cistability.alert.QueueLengthRule;
 import io.github.mrexz.cistability.alert.QueueWaitRule;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 import org.kohsuke.stapler.DataBoundConstructor;
@@ -30,6 +33,11 @@ public class QueueAlerts extends AbstractDescribableImpl<QueueAlerts> {
     @CheckForNull
     private String jobs;
 
+    /** Which waits count: agent (ready, no free agent), blocked (held by design); comma-separated. */
+    private String reasons = DEFAULT_REASONS;
+
+    public static final String DEFAULT_REASONS = "agent";
+
     private List<NotifyTarget> notify = new ArrayList<>();
 
     @DataBoundConstructor
@@ -44,6 +52,9 @@ public class QueueAlerts extends AbstractDescribableImpl<QueueAlerts> {
         }
         if (notify == null) {
             notify = new ArrayList<>();
+        }
+        if (reasons == null) {
+            reasons = DEFAULT_REASONS;
         }
         return this;
     }
@@ -79,6 +90,33 @@ public class QueueAlerts extends AbstractDescribableImpl<QueueAlerts> {
         this.jobs = Util.fixEmptyAndTrim(jobs);
     }
 
+    @NonNull
+    public String getReasons() {
+        return reasons;
+    }
+
+    @DataBoundSetter
+    public void setReasons(String reasons) {
+        String r = Util.fixEmptyAndTrim(reasons);
+        this.reasons = r == null ? DEFAULT_REASONS : r;
+    }
+
+    /** The reasons that count, in lower case; agent when none is valid. */
+    @NonNull
+    public Set<String> reasonSet() {
+        Set<String> out = new LinkedHashSet<>();
+        for (String r : reasons.split(",")) {
+            String k = r.trim().toLowerCase(Locale.ROOT);
+            if (k.equals("agent") || k.equals("blocked")) {
+                out.add(k);
+            }
+        }
+        if (out.isEmpty()) {
+            out.add("agent");
+        }
+        return out;
+    }
+
     /** The jobs filter; null when there is none, or it is not a valid regex (then everything counts). */
     @CheckForNull
     public Pattern jobsPattern() {
@@ -109,6 +147,20 @@ public class QueueAlerts extends AbstractDescribableImpl<QueueAlerts> {
         @Override
         public String getDisplayName() {
             return "Build queue alerts";
+        }
+
+        public FormValidation doCheckReasons(@QueryParameter String value) {
+            String v = Util.fixEmptyAndTrim(value);
+            if (v == null) {
+                return FormValidation.ok();
+            }
+            for (String r : v.split(",")) {
+                String k = r.trim().toLowerCase(Locale.ROOT);
+                if (!k.equals("agent") && !k.equals("blocked")) {
+                    return FormValidation.error("Unknown reason '" + r.trim() + "': agent, blocked");
+                }
+            }
+            return FormValidation.ok();
         }
 
         public FormValidation doCheckJobs(@QueryParameter String value) {

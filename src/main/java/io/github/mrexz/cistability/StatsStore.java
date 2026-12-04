@@ -13,9 +13,11 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import jenkins.model.Jenkins;
@@ -36,6 +38,9 @@ import org.sqlite.SQLiteDataSource;
 public final class StatsStore {
 
     private static final Logger LOGGER = Logger.getLogger(StatsStore.class.getName());
+
+    /** Key / value pairs of the store itself (the alert baseline). */
+    static final String META_TABLE = "CREATE TABLE IF NOT EXISTS meta (k TEXT NOT NULL PRIMARY KEY, v TEXT NOT NULL)";
 
     static final String[] SCHEMA = {
         "CREATE TABLE IF NOT EXISTS runs ("
@@ -75,7 +80,7 @@ public final class StatsStore {
                 + " detail TEXT NOT NULL,"
                 + " since_ms INTEGER NOT NULL," // when it reached its current level
                 + " updated_ms INTEGER NOT NULL)",
-        "CREATE TABLE IF NOT EXISTS meta (k TEXT NOT NULL PRIMARY KEY, v TEXT NOT NULL)",
+        META_TABLE,
         // run -> run relations (delivery flows): this run was started by / names / mentions another run
         "CREATE TABLE IF NOT EXISTS links ("
                 + " job TEXT NOT NULL,"
@@ -119,12 +124,69 @@ public final class StatsStore {
                 + " created_ms INTEGER NOT NULL,"
                 + " url TEXT,"
                 + " fetched_ms INTEGER NOT NULL)",
-        // the build queue, sampled every minute: how many builds waited, the longest wait
+        // the build queue, sampled every minute: how many builds waited, the longest wait; of them, those waiting
+        // for an agent (the others are blocked: no concurrent builds, throttled, ...). Columns added later: below.
         "CREATE TABLE IF NOT EXISTS queue_samples ("
                 + " at_ms INTEGER NOT NULL PRIMARY KEY,"
                 + " length INTEGER NOT NULL,"
                 + " longest_ms INTEGER NOT NULL)",
+        // every item that left the build queue: whose (job, build number once known; kind build or node: the agent
+        // a Pipeline's node block asked for), which label, how long it was blocked and how long it waited for an
+        // agent, started or cancelled, and Jenkins' last reason
+        "CREATE TABLE IF NOT EXISTS queue_items ("
+                + " id INTEGER NOT NULL,"
+                + " job TEXT NOT NULL,"
+                + " number INTEGER,"
+                + " kind TEXT NOT NULL,"
+                + " label TEXT,"
+                + " entered_ms INTEGER NOT NULL,"
+                + " left_ms INTEGER NOT NULL,"
+                + " blocked_ms INTEGER NOT NULL,"
+                + " agent_ms INTEGER NOT NULL,"
+                + " started INTEGER NOT NULL,"
+                + " why TEXT,"
+                + " PRIMARY KEY (id, entered_ms))",
+        "CREATE INDEX IF NOT EXISTS idx_queue_items_left ON queue_items(left_ms)",
+        // what each alert measured over time, with the thresholds then (Alerts tab charts); NULL critical: none
+        "CREATE TABLE IF NOT EXISTS alert_samples ("
+                + " key TEXT NOT NULL,"
+                + " at_ms INTEGER NOT NULL,"
+                + " value REAL NOT NULL,"
+                + " warning REAL NOT NULL,"
+                + " critical REAL,"
+                + " level TEXT NOT NULL,"
+                + " unit TEXT NOT NULL,"
+                + " below INTEGER NOT NULL,"
+                + " PRIMARY KEY (key, at_ms))",
+        "CREATE INDEX IF NOT EXISTS idx_alert_samples_at ON alert_samples(at_ms)",
+        // every alert notification: the history of fired and recovered alerts
+        "CREATE TABLE IF NOT EXISTS alert_events ("
+                + " at_ms INTEGER NOT NULL,"
+                + " key TEXT NOT NULL,"
+                + " kind TEXT NOT NULL," // WARNING | CRITICAL | RECOVERED
+                + " previous TEXT NOT NULL,"
+                + " rule TEXT NOT NULL,"
+                + " project TEXT NOT NULL,"
+                + " subject TEXT NOT NULL,"
+                + " value TEXT NOT NULL,"
+                + " detail TEXT NOT NULL,"
+                + " PRIMARY KEY (key, at_ms, kind))",
+        "CREATE INDEX IF NOT EXISTS idx_alert_events_at ON alert_events(at_ms)",
     };
+
+    /** Alert samples: kept this long; a new one at most this often per alert (or when its level changes). */
+    static final long ALERT_SAMPLES_KEEP_MS = 90 * 24 * 3600_000L;
+
+    static final long ALERT_SAMPLE_EVERY_MS = 5 * 60_000L;
+
+    /** Columns added to existing tables after their first release: table, column, definition. */
+    private static final String[][] ADDED_COLUMNS = {
+        {"queue_samples", "agent_length", "INTEGER NOT NULL DEFAULT 0"},
+        {"queue_samples", "agent_longest_ms", "INTEGER NOT NULL DEFAULT 0"},
+    };
+
+    /** A queue item waited for an agent when it did at least this long. */
+    static final long WAITED_MS = 60_000L;
 
     /** Queue samples older than this are deleted. */
     static final long QUEUE_KEEP_MS = 400 * 24 * 3600_000L;
@@ -202,6 +264,8 @@ public final class StatsStore {
             for (String sql : SCHEMA) {
                 st.executeUpdate(sql);
             }
+            repairMeta(c);
+            addColumns(c);
         } catch (SQLException e) {
             c.close();
             throw e;
@@ -210,6 +274,50 @@ public final class StatsStore {
         ActivityLog.info("store", "opened " + dbFile);
         conn = c;
         return c;
+    }
+
+    /**
+     * A {@code meta} table without the columns this store uses (k, v) — e.g. from a file another tool made — is
+     * recreated: it only holds the alert baseline, so the next evaluation records the states silently again.
+     */
+    private static void repairMeta(Connection c) throws SQLException {
+        Set<String> cols = columns(c, "meta");
+        if (cols.contains("k") && cols.contains("v")) {
+            return;
+        }
+        LOGGER.log(Level.WARNING, "CI stability: table meta has columns {0}, not (k, v): recreated", cols);
+        ActivityLog.warning("store", "table meta had columns " + cols + ", not (k, v): recreated");
+        try (Statement st = c.createStatement()) {
+            st.executeUpdate("DROP TABLE meta");
+            st.executeUpdate(META_TABLE);
+        }
+    }
+
+    @SuppressFBWarnings(
+            value = "SQL_NONCONSTANT_STRING_PASSED_TO_EXECUTE",
+            justification = "ADDED_COLUMNS: compile-time constants only; no input reaches it")
+    private static void addColumns(Connection c) throws SQLException {
+        for (String[] a : ADDED_COLUMNS) {
+            if (!columns(c, a[0]).contains(a[1])) {
+                try (Statement st = c.createStatement()) {
+                    st.executeUpdate("ALTER TABLE " + a[0] + " ADD COLUMN " + a[1] + " " + a[2]);
+                }
+            }
+        }
+    }
+
+    @SuppressFBWarnings(
+            value = "SQL_NONCONSTANT_STRING_PASSED_TO_EXECUTE",
+            justification = "table names from this class only; no input reaches it")
+    private static Set<String> columns(Connection c, String table) throws SQLException {
+        Set<String> cols = new HashSet<>();
+        try (Statement st = c.createStatement();
+                ResultSet rs = st.executeQuery("PRAGMA table_info(" + table + ")")) {
+            while (rs.next()) {
+                cols.add(rs.getString("name"));
+            }
+        }
+        return cols;
     }
 
     /** One finished run, as stored. */
@@ -535,8 +643,26 @@ public final class StatsStore {
                     st.executeUpdate("INSERT OR REPLACE INTO main.issues SELECT * FROM src.issues");
                 }
                 if (srcHasTable(c, "queue_samples")) { // the local copy of a production queue history
-                    st.executeUpdate("INSERT OR IGNORE INTO main.queue_samples(at_ms,length,longest_ms)"
-                            + " SELECT at_ms,length,longest_ms FROM src.queue_samples");
+                    st.executeUpdate(
+                            srcHasColumn(c, "queue_samples", "agent_length")
+                                    ? "INSERT OR IGNORE INTO main.queue_samples"
+                                            + "(at_ms,length,longest_ms,agent_length,agent_longest_ms)"
+                                            + " SELECT at_ms,length,longest_ms,agent_length,agent_longest_ms"
+                                            + " FROM src.queue_samples"
+                                    : "INSERT OR IGNORE INTO main.queue_samples(at_ms,length,longest_ms)"
+                                            + " SELECT at_ms,length,longest_ms FROM src.queue_samples");
+                }
+                if (srcHasTable(c, "alert_events")) {
+                    st.executeUpdate("INSERT OR IGNORE INTO main.alert_events SELECT * FROM src.alert_events");
+                }
+                if (srcHasTable(c, "alert_samples")) {
+                    st.executeUpdate("INSERT OR IGNORE INTO main.alert_samples SELECT * FROM src.alert_samples");
+                }
+                if (srcHasTable(c, "queue_items")) {
+                    st.executeUpdate("INSERT OR IGNORE INTO main.queue_items"
+                            + "(id,job,number,kind,label,entered_ms,left_ms,blocked_ms,agent_ms,started,why)"
+                            + " SELECT id,job,number,kind,label,entered_ms,left_ms,blocked_ms,agent_ms,started,why"
+                            + " FROM src.queue_items");
                 }
                 if (srcHasTable(c, "stages")) { // exports made before stages were recorded have none
                     st.executeUpdate("DELETE FROM main.stages WHERE (job, number) IN"
@@ -848,6 +974,21 @@ public final class StatsStore {
     }
 
     /** Whether the attached import source ({@code src}) has the table. */
+    @SuppressFBWarnings(
+            value = "SQL_NONCONSTANT_STRING_PASSED_TO_EXECUTE",
+            justification = "table names from this class only; no input reaches it")
+    private static boolean srcHasColumn(Connection c, String table, String column) throws SQLException {
+        try (Statement st = c.createStatement();
+                ResultSet rs = st.executeQuery("PRAGMA src.table_info(" + table + ")")) {
+            while (rs.next()) {
+                if (column.equals(rs.getString("name"))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private static boolean srcHasTable(Connection c, String table) throws SQLException {
         try (PreparedStatement ps =
                 c.prepareStatement("SELECT COUNT(*) FROM src.sqlite_master WHERE type='table' AND name=?")) {
@@ -858,17 +999,26 @@ public final class StatsStore {
         }
     }
 
-    /** One minute of the build queue: builds waiting, and how long the longest of them had waited. */
-    public record QueueSample(long atMs, int length, long longestMs) {}
+    /**
+     * One minute of the build queue: builds waiting, and how long the longest of them had waited; of them, those
+     * waiting for an agent (time since they could start).
+     */
+    public record QueueSample(long atMs, int length, long longestMs, int agentLength, long agentLongestMs) {
+        public QueueSample(long atMs, int length, long longestMs) {
+            this(atMs, length, longestMs, length, longestMs);
+        }
+    }
 
     /** Store a sample; samples older than {@link #QUEUE_KEEP_MS} go. */
     public synchronized void addQueueSample(@NonNull QueueSample q) throws SQLException {
         Connection c = connection();
-        try (PreparedStatement ps =
-                c.prepareStatement("INSERT OR REPLACE INTO queue_samples(at_ms,length,longest_ms) VALUES (?,?,?)")) {
+        try (PreparedStatement ps = c.prepareStatement("INSERT OR REPLACE INTO queue_samples"
+                + "(at_ms,length,longest_ms,agent_length,agent_longest_ms) VALUES (?,?,?,?,?)")) {
             ps.setLong(1, q.atMs());
             ps.setInt(2, q.length());
             ps.setLong(3, q.longestMs());
+            ps.setInt(4, q.agentLength());
+            ps.setLong(5, q.agentLongestMs());
             ps.executeUpdate();
         }
         try (PreparedStatement ps = c.prepareStatement("DELETE FROM queue_samples WHERE at_ms < ?")) {
@@ -888,7 +1038,8 @@ public final class StatsStore {
         try (PreparedStatement ps = connection()
                 .prepareStatement("SELECT (at_ms / ?) * ? AS b, COUNT(*), MAX(length), AVG(length), MAX(longest_ms),"
                         + " SUM(CASE WHEN length > ? THEN 1 ELSE 0 END),"
-                        + " SUM(CASE WHEN longest_ms > ? THEN 1 ELSE 0 END)"
+                        + " SUM(CASE WHEN longest_ms > ? THEN 1 ELSE 0 END),"
+                        + " MAX(agent_length), AVG(agent_length), MAX(agent_longest_ms)"
                         + " FROM queue_samples WHERE at_ms >= ? AND at_ms < ? GROUP BY b ORDER BY b")) {
             ps.setLong(1, bucketMs);
             ps.setLong(2, bucketMs);
@@ -905,7 +1056,10 @@ public final class StatsStore {
                             rs.getDouble(4),
                             rs.getLong(5),
                             rs.getInt(6),
-                            rs.getInt(7)));
+                            rs.getInt(7),
+                            rs.getInt(8),
+                            rs.getDouble(9),
+                            rs.getLong(10)));
                 }
             }
         }
@@ -920,7 +1074,200 @@ public final class StatsStore {
      * @param overWait samples with a longer wait than the threshold asked for
      */
     public record QueueBucket(
-            long startMs, int samples, int maxLength, double avgLength, long maxWaitMs, int overLength, int overWait) {}
+            long startMs,
+            int samples,
+            int maxLength,
+            double avgLength,
+            long maxWaitMs,
+            int overLength,
+            int overWait,
+            int maxAgentLength,
+            double avgAgentLength,
+            long maxAgentWaitMs) {}
+
+    /**
+     * An item that left the build queue.
+     *
+     * @param id the queue id (unique with {@code enteredMs})
+     * @param job the job full name (of a node block: its Pipeline)
+     * @param number the build, when known
+     * @param kind {@code build} (a build waiting to start) or {@code node} (a Pipeline's node block waiting for an
+     *     agent)
+     * @param blockedMs time blocked (no concurrent builds, throttled, ...): by design
+     * @param agentMs time ready to run, waiting for an agent (executor)
+     */
+    public record QueueItemRow(
+            long id,
+            @NonNull String job,
+            @CheckForNull Integer number,
+            @NonNull String kind,
+            @CheckForNull String label,
+            long enteredMs,
+            long leftMs,
+            long blockedMs,
+            long agentMs,
+            boolean started,
+            @CheckForNull String why) {}
+
+    /** Store an item that left the queue; items older than {@link #QUEUE_KEEP_MS} go. */
+    public synchronized void addQueueItem(@NonNull QueueItemRow r) throws SQLException {
+        Connection c = connection();
+        try (PreparedStatement ps = c.prepareStatement("INSERT OR REPLACE INTO queue_items"
+                + "(id,job,number,kind,label,entered_ms,left_ms,blocked_ms,agent_ms,started,why)"
+                + " VALUES (?,?,?,?,?,?,?,?,?,?,?)")) {
+            ps.setLong(1, r.id());
+            ps.setString(2, r.job());
+            if (r.number() == null) {
+                ps.setNull(3, Types.INTEGER);
+            } else {
+                ps.setInt(3, r.number());
+            }
+            ps.setString(4, r.kind());
+            setNullable(ps, 5, r.label());
+            ps.setLong(6, r.enteredMs());
+            ps.setLong(7, r.leftMs());
+            ps.setLong(8, r.blockedMs());
+            ps.setLong(9, r.agentMs());
+            ps.setInt(10, r.started() ? 1 : 0);
+            setNullable(ps, 11, r.why());
+            ps.executeUpdate();
+        }
+        try (PreparedStatement ps = c.prepareStatement("DELETE FROM queue_items WHERE left_ms < ?")) {
+            ps.setLong(1, r.leftMs() - QUEUE_KEEP_MS);
+            ps.executeUpdate();
+        }
+    }
+
+    /**
+     * Items that left the queue in {@code [from, to)} after waiting (agent + blocked) at least {@link #WAITED_MS},
+     * the longest first.
+     */
+    @NonNull
+    public synchronized List<QueueItemRow> longestQueueItems(long from, long to, int limit) throws SQLException {
+        List<QueueItemRow> out = new ArrayList<>();
+        try (PreparedStatement ps = connection()
+                .prepareStatement("SELECT id,job,number,kind,label,entered_ms,left_ms,blocked_ms,agent_ms,started,why"
+                        + " FROM queue_items WHERE left_ms >= ? AND left_ms < ? AND agent_ms + blocked_ms >= ?"
+                        + " ORDER BY agent_ms + blocked_ms DESC LIMIT ?")) {
+            ps.setLong(1, from);
+            ps.setLong(2, to);
+            ps.setLong(3, WAITED_MS);
+            ps.setInt(4, limit);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    int n = rs.getInt(3);
+                    Integer number = rs.wasNull() ? null : n;
+                    out.add(new QueueItemRow(
+                            rs.getLong(1),
+                            rs.getString(2),
+                            number,
+                            rs.getString(4),
+                            rs.getString(5),
+                            rs.getLong(6),
+                            rs.getLong(7),
+                            rs.getLong(8),
+                            rs.getLong(9),
+                            rs.getInt(10) == 1,
+                            rs.getString(11)));
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Queue items per bucket: how many entered, how many started (left to run), and of those that left, the agent
+     * waits.
+     */
+    public record QueueFlow(long startMs, int entered, int started, int waited, long agentWaitMax, long agentWaitSum) {}
+
+    @NonNull
+    public synchronized List<QueueFlow> queueFlow(long from, long to, long bucketMs) throws SQLException {
+        java.util.TreeMap<Long, long[]> b = new java.util.TreeMap<>();
+        try (PreparedStatement ps = connection()
+                .prepareStatement("SELECT (entered_ms / ?) * ? AS b, COUNT(*) FROM queue_items"
+                        + " WHERE entered_ms >= ? AND entered_ms < ? GROUP BY b")) {
+            ps.setLong(1, bucketMs);
+            ps.setLong(2, bucketMs);
+            ps.setLong(3, from);
+            ps.setLong(4, to);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    b.computeIfAbsent(rs.getLong(1), k -> new long[5])[0] = rs.getLong(2);
+                }
+            }
+        }
+        try (PreparedStatement ps = connection()
+                .prepareStatement("SELECT (left_ms / ?) * ? AS b, SUM(started),"
+                        + " SUM(CASE WHEN agent_ms >= ? THEN 1 ELSE 0 END), MAX(agent_ms), SUM(agent_ms)"
+                        + " FROM queue_items WHERE left_ms >= ? AND left_ms < ? GROUP BY b")) {
+            ps.setLong(1, bucketMs);
+            ps.setLong(2, bucketMs);
+            ps.setLong(3, WAITED_MS);
+            ps.setLong(4, from);
+            ps.setLong(5, to);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    long[] v = b.computeIfAbsent(rs.getLong(1), k -> new long[5]);
+                    v[1] = rs.getLong(2);
+                    v[2] = rs.getLong(3);
+                    v[3] = rs.getLong(4);
+                    v[4] = rs.getLong(5);
+                }
+            }
+        }
+        List<QueueFlow> out = new ArrayList<>();
+        b.forEach((k, v) -> out.add(new QueueFlow(k, (int) v[0], (int) v[1], (int) v[2], v[3], v[4])));
+        return out;
+    }
+
+    /** The agent waits (ms) of items that left in {@code [from, to)}, with their label and when they left. */
+    public record AgentWait(@NonNull String label, long agentMs, long leftMs) {}
+
+    /** Every item that waited for an agent at least {@code minMs} ({@code minMs} 1: any wait). */
+    @NonNull
+    public synchronized List<AgentWait> agentWaits(long from, long to, long minMs) throws SQLException {
+        List<AgentWait> out = new ArrayList<>();
+        try (PreparedStatement ps = connection()
+                .prepareStatement("SELECT COALESCE(label,''), agent_ms, left_ms FROM queue_items"
+                        + " WHERE left_ms >= ? AND left_ms < ? AND agent_ms >= ?")) {
+            ps.setLong(1, from);
+            ps.setLong(2, to);
+            ps.setLong(3, minMs);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    out.add(new AgentWait(rs.getString(1), rs.getLong(2), rs.getLong(3)));
+                }
+            }
+        }
+        return out;
+    }
+
+    /** Per label, the items that left the queue in {@code [from, to)} and how many of them started. */
+    @NonNull
+    public synchronized Map<String, int[]> queueItemsByLabel(long from, long to) throws SQLException {
+        Map<String, int[]> out = new LinkedHashMap<>();
+        try (PreparedStatement ps = connection()
+                .prepareStatement("SELECT COALESCE(label,''), COUNT(*), SUM(started), SUM(blocked_ms > 0)"
+                        + " FROM queue_items WHERE left_ms >= ? AND left_ms < ? GROUP BY 1")) {
+            ps.setLong(1, from);
+            ps.setLong(2, to);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    out.put(rs.getString(1), new int[] {rs.getInt(2), rs.getInt(3), rs.getInt(4)});
+                }
+            }
+        }
+        return out;
+    }
+
+    /** The oldest queue item record, or 0 without any. */
+    public synchronized long firstQueueItem() throws SQLException {
+        try (Statement st = connection().createStatement();
+                ResultSet rs = st.executeQuery("SELECT MIN(left_ms) FROM queue_items")) {
+            return rs.next() ? rs.getLong(1) : 0;
+        }
+    }
 
     /** The oldest queue sample, or 0 without any. */
     public synchronized long firstQueueSample() throws SQLException {
@@ -928,6 +1275,149 @@ public final class StatsStore {
                 ResultSet rs = st.executeQuery("SELECT MIN(at_ms) FROM queue_samples")) {
             return rs.next() ? rs.getLong(1) : 0;
         }
+    }
+
+    /** A point of an alert's measurement. */
+    public record AlertSample(
+            @NonNull String key,
+            long atMs,
+            double value,
+            double warning,
+            double critical,
+            @NonNull String level,
+            @NonNull String unit,
+            boolean below) {}
+
+    /**
+     * Store a sample unless the alert has one less than {@link #ALERT_SAMPLE_EVERY_MS} old at the same level;
+     * samples older than {@link #ALERT_SAMPLES_KEEP_MS} go. Returns whether it was stored.
+     */
+    public synchronized boolean addAlertSample(@NonNull AlertSample a) throws SQLException {
+        Connection c = connection();
+        try (PreparedStatement ps =
+                c.prepareStatement("SELECT at_ms, level FROM alert_samples WHERE key=? ORDER BY at_ms DESC LIMIT 1")) {
+            ps.setString(1, a.key());
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()
+                        && a.atMs() - rs.getLong(1) < ALERT_SAMPLE_EVERY_MS
+                        && a.level().equals(rs.getString(2))) {
+                    return false;
+                }
+            }
+        }
+        try (PreparedStatement ps = c.prepareStatement("INSERT OR REPLACE INTO alert_samples"
+                + "(key,at_ms,value,warning,critical,level,unit,below) VALUES (?,?,?,?,?,?,?,?)")) {
+            ps.setString(1, a.key());
+            ps.setLong(2, a.atMs());
+            ps.setDouble(3, a.value());
+            ps.setDouble(4, a.warning());
+            if (Double.isNaN(a.critical())) {
+                ps.setNull(5, Types.REAL);
+            } else {
+                ps.setDouble(5, a.critical());
+            }
+            ps.setString(6, a.level());
+            ps.setString(7, a.unit());
+            ps.setInt(8, a.below() ? 1 : 0);
+            ps.executeUpdate();
+        }
+        try (PreparedStatement ps = c.prepareStatement("DELETE FROM alert_samples WHERE at_ms < ?")) {
+            ps.setLong(1, a.atMs() - ALERT_SAMPLES_KEEP_MS);
+            ps.executeUpdate();
+        }
+        return true;
+    }
+
+    /** The samples of these alerts in {@code [from, to)}, oldest first. */
+    @NonNull
+    public synchronized List<AlertSample> alertSamples(@NonNull java.util.Collection<String> keys, long from, long to)
+            throws SQLException {
+        List<AlertSample> out = new ArrayList<>();
+        try (PreparedStatement ps = connection()
+                .prepareStatement("SELECT key,at_ms,value,warning,critical,level,unit,below FROM alert_samples"
+                        + " WHERE key=? AND at_ms >= ? AND at_ms < ? ORDER BY at_ms")) {
+            for (String k : keys) {
+                ps.setString(1, k);
+                ps.setLong(2, from);
+                ps.setLong(3, to);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        double crit = rs.getDouble(5);
+                        out.add(new AlertSample(
+                                rs.getString(1),
+                                rs.getLong(2),
+                                rs.getDouble(3),
+                                rs.getDouble(4),
+                                rs.wasNull() ? Double.NaN : crit,
+                                rs.getString(6),
+                                rs.getString(7),
+                                rs.getInt(8) == 1));
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    /** An alert notification, as stored. */
+    public record AlertEvent(
+            long atMs,
+            @NonNull String key,
+            @NonNull String kind,
+            @NonNull String previous,
+            @NonNull String rule,
+            @NonNull String project,
+            @NonNull String subject,
+            @NonNull String value,
+            @NonNull String detail) {}
+
+    public synchronized void addAlertEvent(@NonNull AlertEvent e) throws SQLException {
+        try (PreparedStatement ps = connection()
+                .prepareStatement("INSERT OR REPLACE INTO alert_events"
+                        + "(at_ms,key,kind,previous,rule,project,subject,value,detail) VALUES (?,?,?,?,?,?,?,?,?)")) {
+            ps.setLong(1, e.atMs());
+            ps.setString(2, e.key());
+            ps.setString(3, e.kind());
+            ps.setString(4, e.previous());
+            ps.setString(5, e.rule());
+            ps.setString(6, e.project());
+            ps.setString(7, e.subject());
+            ps.setString(8, e.value());
+            ps.setString(9, e.detail());
+            ps.executeUpdate();
+        }
+        try (PreparedStatement ps = connection().prepareStatement("DELETE FROM alert_events WHERE at_ms < ?")) {
+            ps.setLong(1, e.atMs() - QUEUE_KEEP_MS);
+            ps.executeUpdate();
+        }
+    }
+
+    /** The notifications in {@code [from, to)}, newest first, at most {@code limit}. */
+    @NonNull
+    public synchronized List<AlertEvent> alertEvents(long from, long to, int limit) throws SQLException {
+        List<AlertEvent> out = new ArrayList<>();
+        try (PreparedStatement ps = connection()
+                .prepareStatement("SELECT at_ms,key,kind,previous,rule,project,subject,value,detail FROM alert_events"
+                        + " WHERE at_ms >= ? AND at_ms < ? ORDER BY at_ms DESC LIMIT ?")) {
+            ps.setLong(1, from);
+            ps.setLong(2, to);
+            ps.setInt(3, limit);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    out.add(new AlertEvent(
+                            rs.getLong(1),
+                            rs.getString(2),
+                            rs.getString(3),
+                            rs.getString(4),
+                            rs.getString(5),
+                            rs.getString(6),
+                            rs.getString(7),
+                            rs.getString(8),
+                            rs.getString(9)));
+                }
+            }
+        }
+        return out;
     }
 
     /** Tests only. */

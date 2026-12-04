@@ -136,6 +136,7 @@ public class AlertService {
         List<Notification> sent = new ArrayList<>();
         for (Sent s : out) {
             send(cfg, targets(s.key(), s.project(), sections, flows), s.notification());
+            record(s, nowMs);
             sent.add(s.notification());
         }
         return sent;
@@ -152,6 +153,7 @@ public class AlertService {
         List<Sent> out = new ArrayList<>();
         for (AlertEngine.Finding f : findings) {
             seen.add(f.key());
+            sample(store, f, nowMs);
             StatsStore.AlertState old = active.get(f.key());
             String oldLevel = old == null ? "OK" : old.level();
             String newLevel = f.level().name();
@@ -161,6 +163,8 @@ public class AlertService {
                     out.add(new Sent(
                             f.key(),
                             f.project(),
+                            f.rule(),
+                            f.value(),
                             notification(Notification.Kind.RECOVERED, oldLevel, f, old.sinceMs())));
                 }
                 continue;
@@ -183,7 +187,11 @@ public class AlertService {
                     nowMs));
             if (changed) {
                 out.add(new Sent(
-                        f.key(), f.project(), notification(Notification.Kind.valueOf(newLevel), oldLevel, f, since)));
+                        f.key(),
+                        f.project(),
+                        f.rule(),
+                        f.value(),
+                        notification(Notification.Kind.valueOf(newLevel), oldLevel, f, since)));
             }
         }
         return out;
@@ -219,6 +227,7 @@ public class AlertService {
         List<Notification> sent = new ArrayList<>();
         for (Sent s : out) {
             send(cfg, q.getNotify(), s.notification());
+            record(s, nowMs);
             sent.add(s.notification());
         }
         return sent;
@@ -256,6 +265,7 @@ public class AlertService {
         List<Notification> sent = new ArrayList<>();
         for (Sent s : out) {
             send(cfg, targets(s.key(), s.project(), sections, cfg.flows()), s.notification());
+            record(s, nowMs);
             sent.add(s.notification());
         }
         return sent;
@@ -298,7 +308,8 @@ public class AlertService {
                 AlertEngine.Level.OK,
                 value,
                 a.value() + " when last checked",
-                url);
+                url,
+                null);
     }
 
     /** A flow's alerts go to the flow's targets, the others to the view's. */
@@ -319,7 +330,48 @@ public class AlertService {
         return flows.stream().filter(f -> f.id().equals(id)).findFirst().orElse(null);
     }
 
-    private record Sent(String key, String project, Notification notification) {}
+    private record Sent(String key, String project, String rule, String value, Notification notification) {}
+
+    /** The measurement of a finding, for the Alerts tab's charts (at most every few minutes per alert). */
+    private static void sample(StatsStore store, AlertEngine.Finding f, long nowMs) {
+        AlertEngine.Measure m = f.measure();
+        if (m == null || Double.isNaN(m.value()) || Double.isInfinite(m.value())) {
+            return;
+        }
+        try {
+            store.addAlertSample(new StatsStore.AlertSample(
+                    f.key(),
+                    nowMs,
+                    m.value(),
+                    m.warning(),
+                    m.critical(),
+                    f.level().name(),
+                    m.unit(),
+                    m.below()));
+        } catch (SQLException e) {
+            LOGGER.log(Level.FINE, "CI stability: alert sample not stored", e);
+        }
+    }
+
+    /** A sent notification goes to the alert history. */
+    private static void record(Sent s, long nowMs) {
+        try {
+            Notification n = s.notification();
+            StatsStore.get()
+                    .addAlertEvent(new StatsStore.AlertEvent(
+                            nowMs,
+                            s.key(),
+                            n.kind().name(),
+                            n.previous(),
+                            s.rule(),
+                            s.project(),
+                            n.subject(),
+                            s.value(),
+                            n.detail()));
+        } catch (SQLException e) {
+            LOGGER.log(Level.WARNING, "CI stability: alert history not stored", e);
+        }
+    }
 
     private static Notification notification(
             Notification.Kind kind, String previous, AlertEngine.Finding f, long sinceMs) {
@@ -405,13 +457,21 @@ public class AlertService {
                 java.util.regex.Pattern jobs = q == null ? null : q.jobsPattern();
                 int n = 0;
                 long longest = 0;
+                int agents = 0;
+                long agentLongest = 0;
                 for (AlertEngine.Queued i : items) {
                     if (jobs == null || jobs.matcher(i.name()).matches()) {
+                        long w = Math.max(0, now - i.sinceMs());
                         n++;
-                        longest = Math.max(longest, now - i.sinceMs());
+                        longest = Math.max(longest, w);
+                        if (QueueTracker.AGENT.equals(i.reason())) {
+                            agents++;
+                            agentLongest = Math.max(agentLongest, w);
+                        }
                     }
                 }
-                StatsStore.get().addQueueSample(new StatsStore.QueueSample(now - now % MIN, n, longest));
+                StatsStore.get()
+                        .addQueueSample(new StatsStore.QueueSample(now - now % MIN, n, longest, agents, agentLongest));
                 if (q == null && !hasQueueAlerts()) {
                     return;
                 }
@@ -430,18 +490,41 @@ public class AlertService {
             }
         }
 
-        /** The queued builds (not those still in their quiet period), as the system sees them. */
+        /**
+         * The queued items (not those still in their quiet period), as the system sees them: blocked ones (by
+         * design: no concurrent builds, throttled, ...) since they entered the queue, ready ones waiting for an
+         * agent since they became ready.
+         */
         static List<AlertEngine.Queued> queued() {
             List<AlertEngine.Queued> out = new ArrayList<>();
             try (ACLContext ctx = ACL.as2(ACL.SYSTEM2)) {
                 for (Queue.Item item : Jenkins.get().getQueue().getItems()) {
-                    if (item instanceof Queue.WaitingItem) {
+                    String reason;
+                    long since;
+                    if (item instanceof Queue.BlockedItem) {
+                        reason = QueueTracker.BLOCKED;
+                        since = item.getInQueueSince();
+                    } else if (item instanceof Queue.BuildableItem bi) {
+                        reason = QueueTracker.AGENT;
+                        since = bi.buildableStartMilliseconds;
+                    } else {
                         continue; // quiet period: not waiting for anything yet
                     }
                     Queue.Task owner = item.task.getOwnerTask();
                     String name = owner instanceof Item i ? i.getFullName() : owner.getFullDisplayName();
+                    String build = null;
+                    if (owner != item.task && item.task.getOwnerExecutable() instanceof Run<?, ?> r) {
+                        build = "#" + r.getNumber();
+                    }
+                    hudson.model.Label label = item.getAssignedLabel();
                     String why = item.getWhy();
-                    out.add(new AlertEngine.Queued(name, item.getInQueueSince(), why == null ? "" : why));
+                    out.add(new AlertEngine.Queued(
+                            name,
+                            since,
+                            why == null ? "" : why,
+                            reason,
+                            label == null ? null : label.getName(),
+                            build));
                 }
             }
             return out;

@@ -2,6 +2,10 @@
 <j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
   <f:entry title="Queue length"><f:property field="length"/></f:entry>
   <f:entry title="Queue wait"><f:property field="wait"/></f:entry>
+  <f:entry title="Reasons" field="reasons"
+           description="Which waits count, comma-separated: agent (ready to run, no free agent: a capacity problem), blocked (held by design: no concurrent builds, throttled). Default: agent.">
+    <f:textbox default="agent"/>
+  </f:entry>
   <f:entry title="Jobs" field="jobs"
            description="Regex on the job full name of a queued build (for a Pipeline waiting for an agent: its job). Empty: everything in the queue.">
     <f:textbox/>

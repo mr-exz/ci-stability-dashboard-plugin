@@ -126,13 +126,21 @@ final class BitbucketClient {
         return parseMergeCommit((JSONObject) j);
     }
 
+    /**
+     * The commits of a pull request. None (first commit unknown) when Bitbucket has them no more (HTTP 404: e.g. a
+     * declined pull request whose branch was deleted): one such pull request must not stop the others.
+     */
     @NonNull
     Commits commits(int id) throws IOException, InterruptedException {
         List<JSONObject> pages = new ArrayList<>();
         int start = 0;
         for (int i = 0; i < MAX_COMMIT_PAGES; i++) {
-            JSONObject o =
-                    (JSONObject) rest.get(repoPath + "/pull-requests/" + id + "/commits?limit=250&start=" + start);
+            JSONObject o;
+            try {
+                o = (JSONObject) rest.get(repoPath + "/pull-requests/" + id + "/commits?limit=250&start=" + start);
+            } catch (RestClient.NotFoundException e) {
+                break;
+            }
             pages.add(o);
             if (o.optBoolean("isLastPage", true)) {
                 break;

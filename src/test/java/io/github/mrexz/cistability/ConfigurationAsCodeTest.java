@@ -90,6 +90,7 @@ class ConfigurationAsCodeTest {
         assertEquals(5, c.getQueue().getWait().getWarningMinutes());
         assertEquals(15, c.getQueue().getWait().getCriticalMinutes());
         assertNull(c.getQueue().getJobs());
+        assertEquals(java.util.Set.of("agent"), c.getQueue().reasonSet());
         assertEquals("acme-mattermost", c.getQueue().getNotify().get(0).getConnection());
     }
 
