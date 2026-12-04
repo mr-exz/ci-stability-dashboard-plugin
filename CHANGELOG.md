@@ -7,6 +7,8 @@ followed by the list of merged pull requests, and renames it here to the version
 
 ## Unreleased
 
+## 17.v96dfda_37cb_3e (2026-12-04)
+
 - Dashboard header: one status line (runs stored, last update, last recalculation, last read of pull requests,
   last import), tabs **Builds**, **Pull requests** and **Alerts** (marked when alerts are active; they moved
   off the builds page), and one period for Builds and Pull requests: this week, this month, 7 days (default),
