@@ -186,7 +186,7 @@ Phases of a feature:
 
 ## Alerts
 
-Five rules per view, and one per delivery flow, each with `enabled` and warning / critical thresholds:
+Six rules per view, and one per delivery flow, each with `enabled` and warning / critical thresholds:
 
 | Rule | Measures |
 |---|---|
@@ -195,6 +195,7 @@ Five rules per view, and one per delivery flow, each with `enabled` and warning 
 | Duration regression | median or p90 of successful runs, last 7 days against the 7 before |
 | Flakiness | runs in 7 days that passed on a revision that had failed |
 | Build time (`buildTime`, off by default) | the newest finished run of a branch took longer than N minutes (aborted runs skipped) |
+| Long running (`longRunning`, off by default) | a build still running, or its stage `stage` (a regex on the stage name), is past N minutes. Checked every minute, so it alerts while the build is stuck; one alert per build, linking to it. Recovers when the stage or build ends, with how long it took (or the build's result) |
 | Lead time (`leadTime` on a flow, off by default) | the newest chain of a row took longer than N minutes to the last step; a chain still in progress counts its time so far, so a stuck one alerts before it ends |
 
 A flow's lead time alerts go to the flow's own `notify` targets.
@@ -219,6 +220,24 @@ unclassified:
       notify:
         - connection: "acme-mattermost"
           channel: "ci-alerts"
+```
+
+For example, a slow stand creation to the support channel of the platform it runs on:
+
+```yaml
+    views:
+      - name: "Stands"
+        jobs: "stands/vm-stand-create"
+        alerts:
+          lanes: "all"
+          redStreak: {enabled: false}
+          successRate: {enabled: false}
+          durationRegression: {enabled: false}
+          flakiness: {enabled: false}
+          longRunning: {enabled: true, stage: "Create stand", warningMinutes: 30, criticalMinutes: 60}
+        notify:
+          - connection: "acme-mattermost"
+            channel: "platform-support"
 ```
 
 Alerts are evaluated after every recorded run (debounced) and hourly. A message goes out only when an alert

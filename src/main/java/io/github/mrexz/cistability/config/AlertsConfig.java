@@ -8,6 +8,7 @@ import hudson.model.Descriptor;
 import io.github.mrexz.cistability.alert.BuildTimeRule;
 import io.github.mrexz.cistability.alert.DurationRule;
 import io.github.mrexz.cistability.alert.FlakyRule;
+import io.github.mrexz.cistability.alert.LongRunningRule;
 import io.github.mrexz.cistability.alert.RateRule;
 import io.github.mrexz.cistability.alert.StreakRule;
 import java.util.Arrays;
@@ -28,6 +29,7 @@ public class AlertsConfig extends AbstractDescribableImpl<AlertsConfig> {
     private DurationRule durationRegression = new DurationRule();
     private FlakyRule flakiness = new FlakyRule();
     private BuildTimeRule buildTime = new BuildTimeRule();
+    private LongRunningRule longRunning = new LongRunningRule();
 
     @DataBoundConstructor
     public AlertsConfig() {}
@@ -50,6 +52,9 @@ public class AlertsConfig extends AbstractDescribableImpl<AlertsConfig> {
         }
         if (buildTime == null) {
             buildTime = new BuildTimeRule();
+        }
+        if (longRunning == null) {
+            longRunning = new LongRunningRule();
         }
         return this;
     }
@@ -118,6 +123,15 @@ public class AlertsConfig extends AbstractDescribableImpl<AlertsConfig> {
     @DataBoundSetter
     public void setBuildTime(BuildTimeRule buildTime) {
         this.buildTime = buildTime == null ? new BuildTimeRule() : buildTime;
+    }
+
+    public LongRunningRule getLongRunning() {
+        return longRunning;
+    }
+
+    @DataBoundSetter
+    public void setLongRunning(LongRunningRule longRunning) {
+        this.longRunning = longRunning == null ? new LongRunningRule() : longRunning;
     }
 
     @Extension

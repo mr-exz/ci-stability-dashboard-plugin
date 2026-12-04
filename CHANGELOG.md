@@ -5,6 +5,14 @@ Changes go under it; a new version is a new section on top. When it reaches main
 [GitHub Releases](https://github.com/mr-exz/ci-stability-dashboard-plugin/releases) with that section as the
 notes. Versions 2 to 17 were `<commit count>.v<commit hash>`; 18.0.0 is newer than all of them.
 
+## 18.1.0 (2026-12-04)
+
+- New alert rule **Long running** (`longRunning` in a view's `alerts`, off by default): a build still running,
+  or one stage of it (`stage`, a regex on the stage name), is past `warningMinutes` / `criticalMinutes`
+  (0: no critical). Checked every minute on the running builds, so it alerts while a build is stuck, not after
+  it ends. One alert per build, linking to the build; it recovers when the stage or the build ends, and the
+  message says how long it took (or the build's result).
+
 ## 18.0.0 (2026-12-04)
 
 - Versions are plain `x.y.z` now, taken from the top heading of this file (nowhere else); only a merge that adds

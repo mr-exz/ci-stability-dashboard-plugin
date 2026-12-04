@@ -1,0 +1,16 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
+  <f:description>A build still running, or one of its stages, is past the limit. Checked every minute, so it alerts while the build is stuck; recovers when the stage or build ends, with how long it took.</f:description>
+  <f:entry field="enabled">
+    <f:checkbox title="Enabled" default="false"/>
+  </f:entry>
+  <f:entry title="Stage" field="stage" description="Regex on the stage name (e.g. Create stand); empty: the whole build.">
+    <f:textbox/>
+  </f:entry>
+  <f:entry title="Warning over (minutes)" field="warningMinutes">
+    <f:number default="30" min="1"/>
+  </f:entry>
+  <f:entry title="Critical over (minutes)" field="criticalMinutes" description="0: no critical level.">
+    <f:number default="60" min="0"/>
+  </f:entry>
+</j:jelly>

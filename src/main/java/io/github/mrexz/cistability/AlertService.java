@@ -1,11 +1,19 @@
 package io.github.mrexz.cistability;
 
+import com.cloudbees.workflow.rest.external.RunExt;
+import com.cloudbees.workflow.rest.external.StageNodeExt;
+import com.cloudbees.workflow.rest.external.StatusExt;
 import edu.umd.cs.findbugs.annotations.NonNull;
 import hudson.Extension;
 import hudson.ExtensionList;
 import hudson.model.AsyncPeriodicWork;
+import hudson.model.Computer;
+import hudson.model.Executor;
 import hudson.model.Item;
+import hudson.model.Job;
 import hudson.model.Queue;
+import hudson.model.Result;
+import hudson.model.Run;
 import hudson.model.TaskListener;
 import hudson.security.ACL;
 import hudson.security.ACLContext;
@@ -20,6 +28,7 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -29,6 +38,7 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 import jenkins.model.Jenkins;
 import jenkins.util.Timer;
+import org.jenkinsci.plugins.workflow.job.WorkflowRun;
 
 /**
  * Keeps the alert state and notifies on changes: OK → WARNING/CRITICAL, WARNING ⇄ CRITICAL, and back to OK
@@ -95,8 +105,8 @@ public class AlertService {
         List<Sent> out = apply(store, active, findings, nowMs, seen);
         // alerts of a rule turned off, of a lane no longer watched, or of a job no view tracks: gone silently
         for (StatsStore.AlertState a : active.values()) {
-            if (seen.contains(a.key()) || AlertEngine.isQueue(a.key())) {
-                continue; // queue alerts: evaluateQueue
+            if (seen.contains(a.key()) || AlertEngine.isLive(a.key())) {
+                continue; // queue and long running alerts: evaluateQueue, evaluateRunning
             }
             String flowId = AlertEngine.flowId(a.key());
             if (flowId != null) {
@@ -214,6 +224,83 @@ public class AlertService {
         return sent;
     }
 
+    /**
+     * The long running alerts, every minute ({@link RunningWatch}). An alert whose build is no longer running
+     * recovers with the build's result and time; with the rule turned off, its alerts are cleared silently.
+     */
+    @NonNull
+    synchronized List<Notification> evaluateRunning(long nowMs, @NonNull List<AlertEngine.Running> running)
+            throws SQLException {
+        CiStabilityConfiguration cfg = CiStabilityConfiguration.get();
+        List<Section> sections = cfg.sections();
+        StatsStore store = StatsStore.get();
+        Map<String, StatsStore.AlertState> active = store.alerts();
+        List<AlertEngine.Finding> findings = new ArrayList<>(AlertEngine.evaluateRunning(running, sections, nowMs));
+        Set<String> current = new HashSet<>();
+        findings.forEach(f -> current.add(f.key()));
+        for (StatsStore.AlertState a : active.values()) {
+            if (!AlertEngine.isLongRunning(a.key()) || current.contains(a.key())) {
+                continue;
+            }
+            Section view = Section.of(sections, a.project());
+            if (view == null || !view.alerts().longRunning().isEnabled()) {
+                store.deleteAlert(a.key()); // the rule turned off
+                continue;
+            }
+            AlertEngine.Finding f = ended(a);
+            if (f != null) {
+                findings.add(f);
+            }
+        }
+        List<Sent> out = apply(store, active, findings, nowMs, new HashSet<>());
+        List<Notification> sent = new ArrayList<>();
+        for (Sent s : out) {
+            send(cfg, targets(s.key(), s.project(), sections, cfg.flows()), s.notification());
+            sent.add(s.notification());
+        }
+        return sent;
+    }
+
+    /**
+     * An OK finding for a long running alert whose build is not among the running ones: its result and time, when
+     * Jenkins has it. Null while the build is still running (e.g. not back on an executor after a restart).
+     */
+    @edu.umd.cs.findbugs.annotations.CheckForNull
+    private static AlertEngine.Finding ended(StatsStore.AlertState a) {
+        int number = AlertEngine.longRunningNumber(a.key());
+        String value = "#" + number + " no longer running";
+        String url = null;
+        String job = a.job();
+        if (job != null) {
+            try (ACLContext ctx = ACL.as2(ACL.SYSTEM2)) {
+                Job<?, ?> j = Jenkins.get().getItemByFullName(job, Job.class);
+                Run<?, ?> run = j == null ? null : j.getBuildByNumber(number);
+                if (run != null && run.isBuilding()) {
+                    return null;
+                }
+                if (run != null) {
+                    Result result = run.getResult();
+                    value = "#" + number + " ended" + (result == null ? "" : " " + result) + " after "
+                            + AlertEngine.minutes(run.getDuration());
+                    url = run.getAbsoluteUrl();
+                }
+            }
+        }
+        return new AlertEngine.Finding(
+                a.key(),
+                a.rule(),
+                a.project(),
+                a.view(),
+                a.row(),
+                a.lane(),
+                a.laneName(),
+                job,
+                AlertEngine.Level.OK,
+                value,
+                a.value() + " when last checked",
+                url);
+    }
+
     /** A flow's alerts go to the flow's targets, the others to the view's. */
     @NonNull
     static List<NotifyTarget> targets(
@@ -247,9 +334,11 @@ public class AlertService {
                             .replaceAll(":\\d\\d(\\.\\d+)?Z$", " UTC")
                     + ")";
         }
-        String url = AlertEngine.LEAD_TIME.equals(f.rule())
-                ? dashboardUrl()
-                : AlertEngine.isQueue(f.key()) ? queueUrl() : jobPageUrl(f.project());
+        String url = f.url() != null
+                ? f.url()
+                : AlertEngine.LEAD_TIME.equals(f.rule())
+                        ? dashboardUrl()
+                        : AlertEngine.isQueue(f.key()) ? queueUrl() : jobPageUrl(f.project());
         return new Notification(kind, previous, subject, detail, url);
     }
 
@@ -354,6 +443,114 @@ public class AlertService {
                     String why = item.getWhy();
                     out.add(new AlertEngine.Queued(name, item.getInQueueSince(), why == null ? "" : why));
                 }
+            }
+            return out;
+        }
+    }
+
+    /** Every minute, when a view has the long running rule on: the running builds of tracked jobs. */
+    @Extension
+    public static class RunningWatch extends AsyncPeriodicWork {
+
+        public RunningWatch() {
+            super("CI Stability long running alerts");
+        }
+
+        @Override
+        public long getRecurrencePeriod() {
+            return MIN;
+        }
+
+        @Override
+        protected void execute(TaskListener listener) {
+            try {
+                List<Section> sections = CiStabilityConfiguration.get().sections();
+                boolean on =
+                        sections.stream().anyMatch(s -> s.alerts().longRunning().isEnabled());
+                if (!on && StatsStore.get().alerts().keySet().stream().noneMatch(AlertEngine::isLongRunning)) {
+                    return;
+                }
+                AlertService.get().evaluateRunning(System.currentTimeMillis(), on ? running(sections) : List.of());
+            } catch (SQLException | RuntimeException e) {
+                LOGGER.log(Level.WARNING, "CI stability: long running alert evaluation failed", e);
+                ActivityLog.error("alerts", ActivityLog.withCause("long running evaluation failed", e));
+            }
+        }
+
+        /**
+         * The running builds of views with the rule on, from the executors (a Pipeline runs on a flyweight
+         * executor; its {@code node} blocks lead back to it). Stages are read only when the rule names one.
+         */
+        static List<AlertEngine.Running> running(List<Section> sections) {
+            Map<String, Run<?, ?>> runs = new LinkedHashMap<>();
+            try (ACLContext ctx = ACL.as2(ACL.SYSTEM2)) {
+                for (Computer c : Jenkins.get().getComputers()) {
+                    List<Executor> executors = new ArrayList<>(c.getExecutors());
+                    executors.addAll(c.getOneOffExecutors());
+                    for (Executor e : executors) {
+                        Run<?, ?> r = runOf(e.getCurrentExecutable());
+                        if (r != null && r.isBuilding()) {
+                            runs.putIfAbsent(r.getExternalizableId(), r);
+                        }
+                    }
+                }
+                List<AlertEngine.Running> out = new ArrayList<>();
+                for (Run<?, ?> r : runs.values()) {
+                    RunExtractor.JobKey k = RunExtractor.key(r.getParent());
+                    Section.Match m = Section.match(sections, k.project(), k.branch(), k.pr());
+                    if (m == null || !m.section().alerts().longRunning().isEnabled()) {
+                        continue;
+                    }
+                    boolean byStage = m.section().alerts().longRunning().stagePattern() != null;
+                    out.add(new AlertEngine.Running(
+                            r.getParent().getFullName(),
+                            r.getNumber(),
+                            k.project(),
+                            k.branch(),
+                            k.pr(),
+                            r.getStartTimeInMillis(),
+                            byStage ? stages(r) : List.of(),
+                            r.getAbsoluteUrl()));
+                }
+                return out;
+            }
+        }
+
+        /** The build an executable belongs to: itself, or up its parents (a Pipeline's {@code node} block). */
+        @edu.umd.cs.findbugs.annotations.CheckForNull
+        private static Run<?, ?> runOf(@edu.umd.cs.findbugs.annotations.CheckForNull Queue.Executable x) {
+            for (Queue.Executable e = x; e != null; e = e.getParentExecutable()) {
+                if (e instanceof Run<?, ?> r) {
+                    return r;
+                }
+            }
+            return null;
+        }
+
+        /** The stages of a running Pipeline so far; empty when the flow graph cannot be read. */
+        private static List<AlertEngine.RunningStage> stages(Run<?, ?> run) {
+            if (!(run instanceof WorkflowRun wr)) {
+                return List.of();
+            }
+            List<AlertEngine.RunningStage> out = new ArrayList<>();
+            try {
+                List<StageNodeExt> stages = RunExt.create(wr).getStages();
+                if (stages == null) {
+                    return List.of();
+                }
+                for (StageNodeExt s : stages) {
+                    StatusExt status = s.getStatus();
+                    if (s.getName() == null || status == null || status == StatusExt.NOT_EXECUTED) {
+                        continue;
+                    }
+                    boolean running = status == StatusExt.IN_PROGRESS || status == StatusExt.PAUSED_PENDING_INPUT;
+                    long start = s.getStartTimeMillis();
+                    out.add(new AlertEngine.RunningStage(
+                            s.getName(), start, running ? 0 : start + Math.max(1, s.getDurationMillis())));
+                }
+            } catch (RuntimeException | LinkageError e) {
+                LOGGER.log(Level.FINE, "CI stability: no stages for " + run.getExternalizableId(), e);
+                return List.of();
             }
             return out;
         }
