@@ -6,6 +6,7 @@ import io.github.mrexz.cistability.alert.BuildTimeRule;
 import io.github.mrexz.cistability.alert.DurationRule;
 import io.github.mrexz.cistability.alert.FlakyRule;
 import io.github.mrexz.cistability.alert.LeadTimeRule;
+import io.github.mrexz.cistability.alert.LongRunningRule;
 import io.github.mrexz.cistability.alert.RateRule;
 import io.github.mrexz.cistability.alert.StreakRule;
 import java.util.ArrayList;
@@ -40,6 +41,9 @@ final class AlertEngine {
 
     static final String QUEUE_PREFIX = "queue|";
 
+    /** A build (or stage) still running past the limit; its keys end with the build number. */
+    static final String LONG_RUNNING = "longrunning";
+
     private AlertEngine() {}
 
     enum Level {
@@ -55,7 +59,8 @@ final class AlertEngine {
             @NonNull RateRule rate,
             @NonNull DurationRule duration,
             @NonNull FlakyRule flaky,
-            @NonNull BuildTimeRule buildTime) {
+            @NonNull BuildTimeRule buildTime,
+            @NonNull LongRunningRule longRunning) {
 
         static Settings of(@NonNull io.github.mrexz.cistability.config.AlertsConfig a) {
             return new Settings(
@@ -64,7 +69,8 @@ final class AlertEngine {
                     a.getSuccessRate(),
                     a.getDurationRegression(),
                     a.getFlakiness(),
-                    a.getBuildTime());
+                    a.getBuildTime(),
+                    a.getLongRunning());
         }
 
         /** Default rules and thresholds (build time off), lanes main / release / all. */
@@ -79,6 +85,7 @@ final class AlertEngine {
                 case "duration" -> duration.isEnabled();
                 case "flaky" -> flaky.isEnabled();
                 case "buildtime" -> buildTime.isEnabled();
+                case LONG_RUNNING -> longRunning.isEnabled();
                 default -> false;
             };
         }
@@ -90,6 +97,7 @@ final class AlertEngine {
      * @param key stable identity of the alert: rule + subject
      * @param value the measured value, readable ("3 failed in a row", "86.4%")
      * @param detail context ("last: master #412 FAILURE", "threshold < 90%")
+     * @param url where the message links to; null: the job page of the project (or the dashboard, the queue)
      */
     record Finding(
             @NonNull String key,
@@ -102,7 +110,8 @@ final class AlertEngine {
             @CheckForNull String job,
             @NonNull Level level,
             @NonNull String value,
-            @NonNull String detail) {}
+            @NonNull String detail,
+            @CheckForNull String url) {}
 
     static String ruleTitle(@NonNull String rule) {
         return switch (rule) {
@@ -114,6 +123,7 @@ final class AlertEngine {
             case LEAD_TIME -> "Lead time";
             case QUEUE_LENGTH -> "Queue length";
             case QUEUE_WAIT -> "Queue wait";
+            case LONG_RUNNING -> "Long running";
             default -> rule;
         };
     }
@@ -221,7 +231,8 @@ final class AlertEngine {
                         level,
                         minutes(ms) + (delivered ? "" : " so far"),
                         "chain from " + from + ", " + state + " (warning over " + rule.getWarningMinutes()
-                                + "m, critical over " + rule.getCriticalMinutes() + "m)"));
+                                + "m, critical over " + rule.getCriticalMinutes() + "m)",
+                        null));
             }
         }
         return out;
@@ -309,7 +320,122 @@ final class AlertEngine {
 
     private static Finding queueFinding(String rule, String scope, Level level, String value, String detail) {
         return new Finding(
-                QUEUE_PREFIX + rule, rule, "", "Jenkins", "Build queue", "queue", scope, null, level, value, detail);
+                QUEUE_PREFIX + rule,
+                rule,
+                "",
+                "Jenkins",
+                "Build queue",
+                "queue",
+                scope,
+                null,
+                level,
+                value,
+                detail,
+                null);
+    }
+
+    /** Alerts checked every minute (queue, long running): the run-based evaluation leaves them alone. */
+    static boolean isLive(@NonNull String key) {
+        return isQueue(key) || isLongRunning(key);
+    }
+
+    static boolean isLongRunning(@NonNull String key) {
+        return key.startsWith(LONG_RUNNING + "|");
+    }
+
+    /** A running build: its stages so far (top-level and parallel, as Stage View sees them). */
+    record Running(
+            @NonNull String job,
+            int number,
+            @NonNull String project,
+            @CheckForNull String branch,
+            boolean pr,
+            long startedMs,
+            @NonNull List<RunningStage> stages,
+            @CheckForNull String url) {}
+
+    /** A stage of a running build; {@code endMs} 0 while it runs. */
+    record RunningStage(@NonNull String name, long startMs, long endMs) {}
+
+    /** The alert key of a running build: rule, project, lane, job, number. */
+    static String longRunningKey(@NonNull String project, @NonNull String lane, @NonNull String job, int number) {
+        return LONG_RUNNING + "|" + project + "|" + lane + "|" + job + "|" + number;
+    }
+
+    /** The build number of a long running alert key, or -1. */
+    static int longRunningNumber(@NonNull String key) {
+        try {
+            return isLongRunning(key) ? Integer.parseInt(key.substring(key.lastIndexOf('|') + 1)) : -1;
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    /**
+     * Running builds of views with the long running rule on: the time so far of the build, or of its newest stage
+     * matching {@code stage}. A build whose stage has not started yet gives no finding; one whose stage ended gives
+     * an OK finding with the time the stage took (a recovery when it had alerted).
+     */
+    @NonNull
+    static List<Finding> evaluateRunning(@NonNull List<Running> running, @NonNull List<Section> sections, long nowMs) {
+        List<Finding> out = new ArrayList<>();
+        for (Running r : running) {
+            Section.Match m = Section.match(sections, r.project(), r.branch(), r.pr());
+            if (m == null) {
+                continue;
+            }
+            Settings s = m.section().alerts();
+            LongRunningRule rule = s.longRunning();
+            if (!rule.isEnabled() || !s.lanes().contains(m.lane().key())) {
+                continue;
+            }
+            java.util.regex.Pattern stage = rule.stagePattern();
+            String what;
+            long ms;
+            boolean ended = false;
+            if (stage == null) {
+                what = "build";
+                ms = nowMs - r.startedMs();
+            } else {
+                RunningStage st = null;
+                for (RunningStage x : r.stages()) {
+                    if (stage.matcher(x.name()).matches()) {
+                        st = x; // in order: the last one is the newest
+                    }
+                }
+                if (st == null) {
+                    continue;
+                }
+                what = st.name();
+                ended = st.endMs() > 0;
+                ms = (ended ? st.endMs() : nowMs) - st.startMs();
+            }
+            ms = Math.max(0, ms);
+            Level level = ended
+                    ? Level.OK
+                    : rule.getCriticalMinutes() > 0 && ms > rule.getCriticalMinutes() * 60_000L
+                            ? Level.CRITICAL
+                            : ms > rule.getWarningMinutes() * 60_000L ? Level.WARNING : Level.OK;
+            String where = (r.branch() == null ? "" : r.branch() + " ") + "#" + r.number();
+            String value = ended ? what + " took " + minutes(ms) : what + " running " + minutes(ms);
+            String detail = where + " (warning over " + rule.getWarningMinutes() + "m"
+                    + (rule.getCriticalMinutes() > 0 ? ", critical over " + rule.getCriticalMinutes() + "m" : "")
+                    + ")";
+            out.add(new Finding(
+                    longRunningKey(r.project(), m.lane().key(), r.job(), r.number()),
+                    LONG_RUNNING,
+                    r.project(),
+                    m.section().title(),
+                    m.row(),
+                    m.lane().key(),
+                    m.lane().name(),
+                    r.job(),
+                    level,
+                    value,
+                    detail,
+                    r.url()));
+        }
+        return out;
     }
 
     /** The flow id of a lead time alert key, or null for another rule's key. */
@@ -323,7 +449,7 @@ final class AlertEngine {
             LaneKey k, String rule, @CheckForNull String job, Level level, String value, String detail) {
         String key = rule + "|" + k.project() + "|" + k.lane() + (job == null ? "" : "|" + job);
         return new Finding(
-                key, rule, k.project(), k.view(), k.row(), k.lane(), k.laneName(), job, level, value, detail);
+                key, rule, k.project(), k.view(), k.row(), k.lane(), k.laneName(), job, level, value, detail, null);
     }
 
     /** Per branch job: failed/unstable runs in a row, newest first; aborted runs are skipped. */

@@ -51,6 +51,10 @@ class ConfigurationAsCodeTest {
         assertTrue(comp.getAlerts().getBuildTime().isEnabled());
         assertEquals(30, comp.getAlerts().getBuildTime().getWarningMinutes());
         assertFalse(views.get(1).getAlerts().getBuildTime().isEnabled(), "off unless configured");
+        assertFalse(comp.getAlerts().getLongRunning().isEnabled(), "off unless configured");
+        assertTrue(views.get(2).getAlerts().getLongRunning().isEnabled());
+        assertEquals("Create stand", views.get(2).getAlerts().getLongRunning().getStage());
+        assertEquals(30, views.get(2).getAlerts().getLongRunning().getWarningMinutes());
 
         // the runtime views
         List<Section> sections = c.sections();

@@ -89,6 +89,11 @@ unclassified:
           lanes: "all"
           flakiness:
             enabled: false                                 # a plain job records no revisions
+          longRunning:                                     # still running past the limit, checked every minute (off by default)
+            enabled: true
+            stage: "Create stand"                          # a regex on the stage name; empty: the whole build
+            warningMinutes: 30
+            criticalMinutes: 60
         notify:
           - connection: "acme-mattermost"
     flows:                                                 # lead time across jobs

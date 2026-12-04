@@ -42,7 +42,14 @@ class AlertEngineTest {
         r.setEnabled(rule.equals("rate"));
         d.setEnabled(rule.equals("duration"));
         f.setEnabled(rule.equals("flaky"));
-        return new AlertEngine.Settings(Set.of("main", "release", "all"), s, r, d, f, b);
+        return new AlertEngine.Settings(
+                Set.of("main", "release", "all"),
+                s,
+                r,
+                d,
+                f,
+                b,
+                new io.github.mrexz.cistability.alert.LongRunningRule());
     }
 
     private List<AlertEngine.Finding> eval(String rule) {
