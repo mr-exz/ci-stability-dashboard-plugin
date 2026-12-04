@@ -470,6 +470,36 @@ public class CiStabilityAction implements RootAction {
         return o;
     }
 
+    /**
+     * Rebuild store (Recalculate ▾): the store file is put aside (kept as stats-before-rebuild-*.db), a new one is
+     * created, then filled again: Recalculate reads the runs Jenkins keeps, the pull requests are read again after
+     * it, and the alerts are checked (silently the first time). Not while a recalculation runs.
+     */
+    @RequirePOST
+    public HttpResponse doRebuild() {
+        Jenkins.get().checkPermission(Jenkins.ADMINISTER);
+        synchronized (this) {
+            if (rescanRunning) {
+                setImportStatus("Rebuild not started: a recalculation is running; try again when it is done", true);
+                return HttpResponses.redirectToDot();
+            }
+            try {
+                File kept = StatsStore.get().rebuild(System.currentTimeMillis());
+                ActivityLog.warning("store", "rebuilt: the previous file is kept as " + kept);
+                setImportStatus(
+                        "Store rebuilt: recalculating from Jenkins, then reading pull requests. The previous file is kept"
+                                + " as " + kept.getName() + " (Import can merge its history back)",
+                        false);
+            } catch (SQLException | IOException e) {
+                LOGGER.log(Level.WARNING, "CI stability: rebuild failed", e);
+                setImportStatus(ActivityLog.withCause("Rebuild failed", e), true);
+                return HttpResponses.redirectToDot();
+            }
+            startRescan();
+        }
+        return HttpResponses.redirectToDot();
+    }
+
     /** The "Recalculate" button. */
     @RequirePOST
     public HttpResponse doRescan() {

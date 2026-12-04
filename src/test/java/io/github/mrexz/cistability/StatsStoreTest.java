@@ -27,6 +27,24 @@ class StatsStoreTest {
     }
 
     @Test
+    void rebuildKeepsTheOldFileAndStartsEmpty() throws Exception {
+        File db = tmp.resolve("stats.db").toFile();
+        StatsStore store = new StatsStore(db);
+        try {
+            store.upsertRuns(List.of(plain(1, "SUCCESS")));
+            File kept = store.rebuild(1_800_000_000_000L);
+            assertEquals("stats-before-rebuild-20270115-080000.db", kept.getName());
+            assertTrue(kept.isFile());
+            assertTrue(store.allRuns().isEmpty(), "a new, empty store");
+            store.upsertRuns(List.of(plain(2, "SUCCESS")));
+            assertEquals(1, store.importFrom(kept), "the kept file merges back");
+            assertEquals(2, store.allRuns().size());
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
     void aForeignMetaTableIsRecreated() throws Exception {
         File db = tmp.resolve("foreign.db").toFile();
         try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + db.getAbsolutePath());

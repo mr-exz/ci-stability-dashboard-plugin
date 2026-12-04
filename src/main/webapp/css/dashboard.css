@@ -71,14 +71,22 @@
   background: var(--background, #fff);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15);
 }
-.cis-menu__items a {
+.cis-menu__items a,
+.cis-menu__items button {
   padding: 0.45rem 0.6rem;
+  border: 0;
   border-radius: 0.35rem;
+  background: none;
   color: var(--text-color, #333);
+  font: inherit;
+  text-align: left;
   text-decoration: none;
+  cursor: pointer;
 }
 .cis-menu__items a:hover,
-.cis-menu__items a:focus-visible {
+.cis-menu__items a:focus-visible,
+.cis-menu__items button:hover,
+.cis-menu__items button:focus-visible {
   background: var(--item-background--hover, var(--light-grey, #e5e5e5));
 }
 
@@ -517,4 +525,17 @@ td.cis-st--skip {
 }
 .cis-alert-history__kind--recovered {
   color: var(--success-color, #1ea64b);
+}
+
+.cis-menu__items form {
+  display: contents; /* its button is a menu item like the others */
+}
+.cis-menu__items button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Rebuild store */
+.cis-rebuild__table {
+  margin: 0.5rem 0;
 }
