@@ -216,6 +216,7 @@ previous build). Messages name the build, its label and the busiest labels.
 | Queue wait (`wait`, warning 5, critical 15 minutes) | the longest wait of a queued build; the message names it and why it waits (e.g. no free executor on its label). The quiet period does not count |
 
 `jobs` (a regex on the job full name; for a Pipeline waiting for an agent, its job) limits both to some jobs;
+`ignoreJobs` leaves jobs out of the Queue tab and both alerts (noise such as a job started every minute);
 `critical: 0` / `criticalMinutes: 0` turns the critical level off.
 
 ```yaml

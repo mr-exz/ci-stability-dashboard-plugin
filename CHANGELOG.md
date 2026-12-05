@@ -5,6 +5,16 @@ Changes go under it; a new version is a new section on top. When it reaches main
 [GitHub Releases](https://github.com/mr-exz/ci-stability-dashboard-plugin/releases) with that section as the
 notes. Versions 2 to 17 were `<commit count>.v<commit hash>`; 18.0.0 is newer than all of them.
 
+## 18.5.0 (2026-12-05)
+
+- Long running alerts name the build first (`Long running: #148 Create stand running 8m 05s`): two builds over the
+  limit no longer give the same text, which the Log tab merged into one line ("×2").
+- Queue tab: multibranch scans (branch indexing) are their own category, not builds: a *Scans* series in *Queued
+  and started*, marked *scan* in *Longest waits*, left out of the label table and the agent-wait tiles. Scans
+  recorded as builds by 18.3 / 18.4 are moved over once.
+- `queue: ignoreJobs` (optional): a regex of jobs left out of the Queue tab and the queue alerts, e.g. a maintenance
+  job that runs every minute. Not needed to see such jobs: they show, which is how you find them.
+
 ## 18.4.0 (2026-12-04)
 
 - **Recalculate ▾** is a menu now, like *Export ▾*: *Recalculate from Jenkins* (as before) and **Rebuild store…**

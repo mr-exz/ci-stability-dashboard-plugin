@@ -301,11 +301,10 @@ final class AlertEngine {
     @NonNull
     static List<Finding> evaluateQueue(
             @NonNull List<Queued> items, @NonNull io.github.mrexz.cistability.config.QueueAlerts cfg, long nowMs) {
-        java.util.regex.Pattern jobs = cfg.jobsPattern();
         Set<String> reasons = cfg.reasonSet();
         List<Queued> counted = new ArrayList<>();
         for (Queued q : items) {
-            if ((jobs == null || jobs.matcher(q.name()).matches()) && reasons.contains(q.reason())) {
+            if (cfg.counts(q.name()) && reasons.contains(q.reason())) {
                 counted.add(q);
             }
         }
@@ -500,11 +499,11 @@ final class AlertEngine {
                     : rule.getCriticalMinutes() > 0 && ms > rule.getCriticalMinutes() * 60_000L
                             ? Level.CRITICAL
                             : ms > rule.getWarningMinutes() * 60_000L ? Level.WARNING : Level.OK;
+            // the build first: two builds over the limit give two different messages (log, history, chat)
             String where = (r.branch() == null ? "" : r.branch() + " ") + "#" + r.number();
-            String value = ended ? what + " took " + minutes(ms) : what + " running " + minutes(ms);
-            String detail = where + " (warning over " + rule.getWarningMinutes() + "m"
-                    + (rule.getCriticalMinutes() > 0 ? ", critical over " + rule.getCriticalMinutes() + "m" : "")
-                    + ")";
+            String value = where + " " + what + (ended ? " took " : " running ") + minutes(ms);
+            String detail = "warning over " + rule.getWarningMinutes() + "m"
+                    + (rule.getCriticalMinutes() > 0 ? ", critical over " + rule.getCriticalMinutes() + "m" : "");
             out.add(new Finding(
                     longRunningKey(r.project(), m.lane().key(), r.job(), r.number()),
                     LONG_RUNNING,

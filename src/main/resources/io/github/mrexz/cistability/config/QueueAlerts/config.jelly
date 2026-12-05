@@ -10,6 +10,10 @@
            description="Regex on the job full name of a queued build (for a Pipeline waiting for an agent: its job). Empty: everything in the queue.">
     <f:textbox/>
   </f:entry>
+  <f:entry title="Ignore jobs" field="ignoreJobs"
+           description="Regex on the job full name: left out of the Queue tab and the queue alerts, e.g. a maintenance job that runs every minute. Empty: nothing is left out (such jobs are worth seeing).">
+    <f:textbox/>
+  </f:entry>
   <f:entry title="Notify" description="Where the queue alerts go.">
     <f:repeatableProperty field="notify" add="Add target" header="Target"/>
   </f:entry>

@@ -121,6 +121,7 @@ final class QueueModel {
             x.put("started", f.started());
             x.put("waited", f.waited());
             x.put("agent_wait_max", f.agentWaitMax());
+            x.put("scans", f.scans());
             flow.add(x);
         }
         o.put("flow", flow);

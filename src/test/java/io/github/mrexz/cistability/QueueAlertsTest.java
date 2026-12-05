@@ -111,4 +111,24 @@ class QueueAlertsTest {
                         .level(),
                 "blocked for 30 minutes");
     }
+
+    @Test
+    void ignoredJobsDoNotCount() {
+        QueueAlerts cfg = new QueueAlerts();
+        cfg.setIgnoreJobs("jenkins-maintenance/.*");
+        List<AlertEngine.Queued> q = new ArrayList<>();
+        for (int i = 0; i < 12; i++) {
+            q.add(new AlertEngine.Queued("jenkins-maintenance/disk-guard", NOW - MIN, "Waiting"));
+        }
+        assertEquals(
+                AlertEngine.Level.OK,
+                rule(AlertEngine.evaluateQueue(q, cfg, NOW), AlertEngine.QUEUE_LENGTH)
+                        .level());
+        cfg.setIgnoreJobs(null);
+        assertEquals(
+                AlertEngine.Level.WARNING,
+                rule(AlertEngine.evaluateQueue(q, cfg, NOW), AlertEngine.QUEUE_LENGTH)
+                        .level(),
+                "12 waiting without the option");
+    }
 }
