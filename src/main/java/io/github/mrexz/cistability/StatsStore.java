@@ -1433,6 +1433,33 @@ public final class StatsStore {
         }
     }
 
+    /**
+     * Start over with an empty store: the current file is flushed, closed and renamed to {@code
+     * stats-before-rebuild-<UTC time>.db} next to it (kept, never deleted: Import can merge it back); the next use
+     * creates a new file with this plugin's tables only. Returns the kept file.
+     */
+    @NonNull
+    public synchronized File rebuild(long nowMs) throws SQLException, IOException {
+        if (conn != null) {
+            try (Statement st = conn.createStatement()) {
+                st.execute("PRAGMA wal_checkpoint(TRUNCATE)"); // everything into the main file before it moves
+            }
+        }
+        close();
+        File dir = dbFile.getParentFile();
+        String stamp = java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
+                .withZone(java.time.ZoneOffset.UTC)
+                .format(java.time.Instant.ofEpochMilli(nowMs));
+        File kept = new File(dir, "stats-before-rebuild-" + stamp + ".db");
+        if (dbFile.exists()) {
+            Files.move(dbFile.toPath(), kept.toPath());
+        }
+        for (String suffix : new String[] {"-wal", "-shm"}) { // empty after the checkpoint
+            Files.deleteIfExists(new File(dir, dbFile.getName() + suffix).toPath());
+        }
+        return kept;
+    }
+
     /** Close the connection (Jenkins shutdown, tests). The next use reopens it. */
     public synchronized void close() {
         if (conn != null) {

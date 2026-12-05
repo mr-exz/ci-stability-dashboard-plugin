@@ -5,6 +5,15 @@ Changes go under it; a new version is a new section on top. When it reaches main
 [GitHub Releases](https://github.com/mr-exz/ci-stability-dashboard-plugin/releases) with that section as the
 notes. Versions 2 to 17 were `<commit count>.v<commit hash>`; 18.0.0 is newer than all of them.
 
+## 18.4.0 (2026-12-04)
+
+- **Recalculate ▾** is a menu now, like *Export ▾*: *Recalculate from Jenkins* (as before) and **Rebuild store…**
+  (administrators). A rebuild starts the store over, for a damaged file or one another tool made: the current file
+  is kept next to it as `stats-before-rebuild-<UTC time>.db`, a new one gets only this plugin's tables, then the
+  runs Jenkins keeps are read again, the pull requests after them, and the alerts are checked (silently once). A
+  dialog says first what comes back and what does not: builds Jenkins already deleted, the queue and alert history
+  start empty, unless the kept file is imported back (*Import…* merges it).
+
 ## 18.3.0 (2026-12-04)
 
 - **Queue tab: why builds wait.** Each queued item is either *waiting for an agent* (ready to run, no free
