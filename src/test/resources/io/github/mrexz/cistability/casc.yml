@@ -22,6 +22,7 @@ unclassified:
         criticalMinutes: 15
       reasons: "agent"                                     # which waits count: agent (no free agent), blocked (by design)
       # jobs: 'components/.*'                              # optional: only builds of these jobs count
+      # ignoreJobs: 'jenkins-maintenance/.*'               # optional: left out of the Queue tab and these alerts
       notify:
         - connection: "acme-mattermost"
           channel: "ci-alerts"

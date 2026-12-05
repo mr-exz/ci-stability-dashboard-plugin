@@ -51,7 +51,7 @@ class LongRunningAlertsTest {
                         .level());
         AlertEngine.Finding f = only(AlertEngine.evaluateRunning(List.of(run(7, NOW - 31 * MIN)), v, NOW));
         assertEquals(AlertEngine.Level.WARNING, f.level());
-        assertEquals("build running 31m 00s", f.value());
+        assertEquals("#7 build running 31m 00s", f.value());
         assertEquals("longrunning|" + JOB + "|all|" + JOB + "|7", f.key());
         assertEquals(7, AlertEngine.longRunningNumber(f.key()));
         assertTrue(AlertEngine.isLive(f.key()));
@@ -83,14 +83,14 @@ class LongRunningAlertsTest {
         AlertEngine.Finding slow = only(AlertEngine.evaluateRunning(
                 List.of(run(8, start, new AlertEngine.RunningStage("Create stand", NOW - 45 * MIN, 0))), v, NOW));
         assertEquals(AlertEngine.Level.WARNING, slow.level());
-        assertEquals("Create stand running 45m 00s", slow.value());
+        assertEquals("#8 Create stand running 45m 00s", slow.value());
         // the stage ended: OK, with its time (the recovery message)
         AlertEngine.Finding done = only(AlertEngine.evaluateRunning(
                 List.of(run(8, start, new AlertEngine.RunningStage("Create stand", NOW - 45 * MIN, NOW - 5 * MIN))),
                 v,
                 NOW));
         assertEquals(AlertEngine.Level.OK, done.level());
-        assertEquals("Create stand took 40m 00s", done.value());
+        assertEquals("#8 Create stand took 40m 00s", done.value());
     }
 
     @Test

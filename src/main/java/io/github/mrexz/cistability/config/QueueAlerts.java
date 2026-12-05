@@ -33,6 +33,9 @@ public class QueueAlerts extends AbstractDescribableImpl<QueueAlerts> {
     @CheckForNull
     private String jobs;
 
+    @CheckForNull
+    private String ignoreJobs;
+
     /** Which waits count: agent (ready, no free agent), blocked (held by design); comma-separated. */
     private String reasons = DEFAULT_REASONS;
 
@@ -88,6 +91,39 @@ public class QueueAlerts extends AbstractDescribableImpl<QueueAlerts> {
     @DataBoundSetter
     public void setJobs(String jobs) {
         this.jobs = Util.fixEmptyAndTrim(jobs);
+    }
+
+    /** Regex on the job full name: left out of the Queue tab and the queue alerts (less noise). */
+    @CheckForNull
+    public String getIgnoreJobs() {
+        return ignoreJobs;
+    }
+
+    @DataBoundSetter
+    public void setIgnoreJobs(String ignoreJobs) {
+        this.ignoreJobs = Util.fixEmptyAndTrim(ignoreJobs);
+    }
+
+    /** The ignored jobs; null when none (or not a valid regex). */
+    @CheckForNull
+    public Pattern ignorePattern() {
+        String j = ignoreJobs;
+        if (j == null) {
+            return null;
+        }
+        try {
+            return Pattern.compile(j);
+        } catch (PatternSyntaxException e) {
+            return null;
+        }
+    }
+
+    /** Whether a queued item of this job counts: matches {@link #getJobs()}, not {@link #getIgnoreJobs()}. */
+    public boolean counts(@NonNull String job) {
+        Pattern in = jobsPattern();
+        Pattern out = ignorePattern();
+        return (in == null || in.matcher(job).matches())
+                && (out == null || !out.matcher(job).matches());
     }
 
     @NonNull
@@ -161,6 +197,10 @@ public class QueueAlerts extends AbstractDescribableImpl<QueueAlerts> {
                 }
             }
             return FormValidation.ok();
+        }
+
+        public FormValidation doCheckIgnoreJobs(@QueryParameter String value) {
+            return doCheckJobs(value);
         }
 
         public FormValidation doCheckJobs(@QueryParameter String value) {

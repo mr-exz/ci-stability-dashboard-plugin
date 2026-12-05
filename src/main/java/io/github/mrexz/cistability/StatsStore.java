@@ -266,6 +266,8 @@ public final class StatsStore {
             }
             repairMeta(c);
             addColumns(c);
+            // 18.3/18.4 stored multibranch scans as builds: a started "build" without a number is one
+            st.executeUpdate("UPDATE queue_items SET kind='scan' WHERE kind='build' AND number IS NULL AND started=1");
         } catch (SQLException e) {
             c.close();
             throw e;
@@ -1178,30 +1180,33 @@ public final class StatsStore {
 
     /**
      * Queue items per bucket: how many entered, how many started (left to run), and of those that left, the agent
-     * waits.
+     * waits; builds and node blocks only. {@code scans}: multibranch scans that entered, apart.
      */
-    public record QueueFlow(long startMs, int entered, int started, int waited, long agentWaitMax, long agentWaitSum) {}
+    public record QueueFlow(
+            long startMs, int entered, int started, int waited, long agentWaitMax, long agentWaitSum, int scans) {}
 
     @NonNull
     public synchronized List<QueueFlow> queueFlow(long from, long to, long bucketMs) throws SQLException {
         java.util.TreeMap<Long, long[]> b = new java.util.TreeMap<>();
         try (PreparedStatement ps = connection()
-                .prepareStatement("SELECT (entered_ms / ?) * ? AS b, COUNT(*) FROM queue_items"
-                        + " WHERE entered_ms >= ? AND entered_ms < ? GROUP BY b")) {
+                .prepareStatement("SELECT (entered_ms / ?) * ? AS b, SUM(kind <> 'scan'), SUM(kind = 'scan')"
+                        + " FROM queue_items WHERE entered_ms >= ? AND entered_ms < ? GROUP BY b")) {
             ps.setLong(1, bucketMs);
             ps.setLong(2, bucketMs);
             ps.setLong(3, from);
             ps.setLong(4, to);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    b.computeIfAbsent(rs.getLong(1), k -> new long[5])[0] = rs.getLong(2);
+                    long[] v = b.computeIfAbsent(rs.getLong(1), k -> new long[6]);
+                    v[0] = rs.getLong(2);
+                    v[5] = rs.getLong(3);
                 }
             }
         }
         try (PreparedStatement ps = connection()
                 .prepareStatement("SELECT (left_ms / ?) * ? AS b, SUM(started),"
                         + " SUM(CASE WHEN agent_ms >= ? THEN 1 ELSE 0 END), MAX(agent_ms), SUM(agent_ms)"
-                        + " FROM queue_items WHERE left_ms >= ? AND left_ms < ? GROUP BY b")) {
+                        + " FROM queue_items WHERE left_ms >= ? AND left_ms < ? AND kind <> 'scan' GROUP BY b")) {
             ps.setLong(1, bucketMs);
             ps.setLong(2, bucketMs);
             ps.setLong(3, WAITED_MS);
@@ -1209,7 +1214,7 @@ public final class StatsStore {
             ps.setLong(5, to);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    long[] v = b.computeIfAbsent(rs.getLong(1), k -> new long[5]);
+                    long[] v = b.computeIfAbsent(rs.getLong(1), k -> new long[6]);
                     v[1] = rs.getLong(2);
                     v[2] = rs.getLong(3);
                     v[3] = rs.getLong(4);
@@ -1218,20 +1223,20 @@ public final class StatsStore {
             }
         }
         List<QueueFlow> out = new ArrayList<>();
-        b.forEach((k, v) -> out.add(new QueueFlow(k, (int) v[0], (int) v[1], (int) v[2], v[3], v[4])));
+        b.forEach((k, v) -> out.add(new QueueFlow(k, (int) v[0], (int) v[1], (int) v[2], v[3], v[4], (int) v[5])));
         return out;
     }
 
     /** The agent waits (ms) of items that left in {@code [from, to)}, with their label and when they left. */
     public record AgentWait(@NonNull String label, long agentMs, long leftMs) {}
 
-    /** Every item that waited for an agent at least {@code minMs} ({@code minMs} 1: any wait). */
+    /** Every build or node block (not scans) that waited for an agent at least {@code minMs}. */
     @NonNull
     public synchronized List<AgentWait> agentWaits(long from, long to, long minMs) throws SQLException {
         List<AgentWait> out = new ArrayList<>();
         try (PreparedStatement ps = connection()
                 .prepareStatement("SELECT COALESCE(label,''), agent_ms, left_ms FROM queue_items"
-                        + " WHERE left_ms >= ? AND left_ms < ? AND agent_ms >= ?")) {
+                        + " WHERE left_ms >= ? AND left_ms < ? AND agent_ms >= ? AND kind <> 'scan'")) {
             ps.setLong(1, from);
             ps.setLong(2, to);
             ps.setLong(3, minMs);
@@ -1244,13 +1249,13 @@ public final class StatsStore {
         return out;
     }
 
-    /** Per label, the items that left the queue in {@code [from, to)} and how many of them started. */
+    /** Per label, the builds and node blocks (not scans) that left the queue in {@code [from, to)}. */
     @NonNull
     public synchronized Map<String, int[]> queueItemsByLabel(long from, long to) throws SQLException {
         Map<String, int[]> out = new LinkedHashMap<>();
         try (PreparedStatement ps = connection()
                 .prepareStatement("SELECT COALESCE(label,''), COUNT(*), SUM(started), SUM(blocked_ms > 0)"
-                        + " FROM queue_items WHERE left_ms >= ? AND left_ms < ? GROUP BY 1")) {
+                        + " FROM queue_items WHERE left_ms >= ? AND left_ms < ? AND kind <> 'scan' GROUP BY 1")) {
             ps.setLong(1, from);
             ps.setLong(2, to);
             try (ResultSet rs = ps.executeQuery()) {

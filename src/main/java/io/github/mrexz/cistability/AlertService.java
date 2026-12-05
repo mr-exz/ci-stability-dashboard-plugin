@@ -454,13 +454,12 @@ public class AlertService {
             try {
                 // the history for the Queue tab, always: the jobs filter of the queue alerts applies
                 QueueAlerts q = CiStabilityConfiguration.get().getQueue();
-                java.util.regex.Pattern jobs = q == null ? null : q.jobsPattern();
                 int n = 0;
                 long longest = 0;
                 int agents = 0;
                 long agentLongest = 0;
                 for (AlertEngine.Queued i : items) {
-                    if (jobs == null || jobs.matcher(i.name()).matches()) {
+                    if (q == null || q.counts(i.name())) {
                         long w = Math.max(0, now - i.sinceMs());
                         n++;
                         longest = Math.max(longest, w);

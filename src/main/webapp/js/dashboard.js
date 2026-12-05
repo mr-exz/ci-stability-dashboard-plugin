@@ -590,8 +590,9 @@
     if (hasItems) {
       box.appendChild(el("h3", null, "Queued and started"));
       box.appendChild(el("p", "cis-muted cis-note",
-        "How fast the queue is worked off: items that entered the queue and items that left it to run, per " + bucket +
-        "; the line: how many of them waited " + waitedMin + "m or more for an agent."));
+        "How fast the queue is worked off: builds and Pipeline node blocks that entered the queue and that left it to " +
+        "run, per " + bucket + "; the line: how many of them waited " + waitedMin + "m or more for an agent. Scans: " +
+        "multibranch branch scans (indexing), counted apart."));
       box.appendChild(flowBox);
       box.appendChild(queueLabels(q, waitedMin));
       box.appendChild(queueLongest(q));
@@ -666,6 +667,8 @@
         fc.setOption(option([
           { name: "Queued", type: "bar", barMaxWidth: 14, data: q.flow.map(function (x) { return [x.t, x.entered]; }) },
           { name: "Started", type: "bar", barMaxWidth: 14, data: q.flow.map(function (x) { return [x.t, x.started]; }) },
+          { name: "Scans", type: "bar", barMaxWidth: 8, itemStyle: { color: muted },
+            data: q.flow.map(function (x) { return [x.t, x.scans]; }) },
           step("Waited " + waitedMin + "m+ for an agent", q.flow.map(function (x) { return [x.t, x.waited]; }),
             { lineStyle: { color: warn }, itemStyle: { color: warn } }),
         ], "items", function (v) { return String(v); }));
@@ -685,7 +688,8 @@
       return box;
     }
     box.appendChild(el("p", "cis-muted cis-note",
-      "Label: what a build or a Pipeline node block asked for; (none): a build itself (a Pipeline starts without an agent). " +
+      "Label: what a build or a Pipeline node block asked for; (none): a build itself (a Pipeline starts without an agent); " +
+      "multibranch scans are not counted here. " +
       "Waits of " + waitedMin + "m or more count; busiest hour: when most of that waiting happened (UTC)."));
     var wrap = el("div", "cis-table-wrap");
     var table = el("table", "jenkins-table jenkins-table--small cis-table");
@@ -741,6 +745,7 @@
         b.textContent = name;
       }
       if (r.kind === "node") b.appendChild(el("span", "cis-muted", " · node block"));
+      if (r.kind === "scan") b.appendChild(el("span", "cis-muted", " · scan"));
       tr.appendChild(b);
       tr.appendChild(el("td", null, r.label || "(none)"));
       tr.appendChild(el("td", "cis-cell", r.agent_ms ? fmtDur(r.agent_ms) : "–"));

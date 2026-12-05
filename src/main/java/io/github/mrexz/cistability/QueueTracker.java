@@ -128,7 +128,12 @@ public class QueueTracker extends QueueListener {
         Queue.Task task = li.task;
         Queue.Task owner = task.getOwnerTask();
         String job = owner instanceof Item it ? it.getFullName() : owner.getFullDisplayName();
+        if (ignored(job)) {
+            return;
+        }
         boolean node = owner != task;
+        // a build of a job, a node block of a Pipeline build, or something else: a multibranch scan (indexing)
+        String kind = node ? "node" : owner instanceof hudson.model.Job<?, ?> ? "build" : "scan";
         Integer number = null;
         if (node) {
             Queue.Executable oe = task.getOwnerExecutable();
@@ -142,7 +147,7 @@ public class QueueTracker extends QueueListener {
                 li.getId(),
                 job,
                 number,
-                node ? "node" : "build",
+                kind,
                 label == null ? null : label.getName(),
                 li.getInQueueSince(),
                 now,
@@ -151,6 +156,14 @@ public class QueueTracker extends QueueListener {
                 !li.isCancelled(),
                 why);
         Timer.get().schedule(p::write, WRITE_DELAY_SECONDS, TimeUnit.SECONDS);
+    }
+
+    /** Jobs left out by {@code queue: ignoreJobs}. */
+    private static boolean ignored(String job) {
+        io.github.mrexz.cistability.config.QueueAlerts q =
+                CiStabilityConfiguration.get().getQueue();
+        java.util.regex.Pattern p = q == null ? null : q.ignorePattern();
+        return p != null && p.matcher(job).matches();
     }
 
     /** A row waiting for its build number (a build's number is known once the executor started it). */
@@ -170,7 +183,7 @@ public class QueueTracker extends QueueListener {
 
         void write() {
             Integer n = number;
-            if (n == null && started) {
+            if (n == null && started && "build".equals(kind)) {
                 try {
                     Queue.Executable e = left.getExecutable();
                     if (e instanceof Run<?, ?> r) {

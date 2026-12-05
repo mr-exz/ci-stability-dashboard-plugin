@@ -89,6 +89,8 @@ class QueueModelTest {
             store.addQueueItem(item(3, "promote-component", 41, "build", null, at, 40 * MIN, 0));
             store.addQueueItem(item(4, "components/cp-build/master", 9, "node", "docker", at, 0, 1_000));
             store.addQueueItem(item(5, "hidden", 1, "node", "atmo", at, 0, 50 * MIN));
+            // a multibranch scan: apart from the builds
+            store.addQueueItem(item(7, "image-build", null, "scan", "built-in", at, 0, 90_000));
             // the period before
             store.addQueueItem(
                     item(6, "stands/vm-stand-create", 1, "node", "atmo", NOW - 10 * DashboardModel.DAY, 0, 5 * MIN));
@@ -113,7 +115,8 @@ class QueueModelTest {
             assertEquals((at / QueueModel.HOUR) % 24, atmo.getInt("busiest_hour"));
 
             var longest = q.getJSONArray("longest");
-            assertEquals(3, longest.size(), "the hidden job and the 1s wait are left out");
+            assertEquals(4, longest.size(), "the hidden job and the 1s wait are left out; the scan shows");
+            assertEquals("scan", longest.getJSONObject(3).getString("kind"));
             JSONObject first = longest.getJSONObject(0);
             assertEquals("promote-component", first.getString("job"), "40m blocked");
             assertEquals("/job/promote-component/41/", first.getString("url"));
@@ -121,12 +124,41 @@ class QueueModelTest {
 
             int entered = 0;
             int started = 0;
+            int scans = 0;
             for (Object o : q.getJSONArray("flow")) {
                 entered += ((JSONObject) o).getInt("entered");
                 started += ((JSONObject) o).getInt("started");
+                scans += ((JSONObject) o).getInt("scans");
             }
-            assertEquals(5, entered);
+            assertEquals(5, entered, "builds and node blocks");
             assertEquals(5, started);
+            assertEquals(1, scans);
+            for (Object o : q.getJSONArray("labels")) {
+                assertFalse("built-in".equals(((JSONObject) o).getString("label")), "scans are not in the labels");
+            }
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
+    void scansStoredAsBuildsAreMovedOnce() throws Exception {
+        java.io.File db = tmp.resolve("old.db").toFile();
+        StatsStore store = new StatsStore(db);
+        try {
+            store.addQueueItem(item(1, "components/cp-build", null, "build", null, NOW, 0, 2 * MIN)); // 18.3: a scan
+            store.addQueueItem(item(2, "components/cp-build/master", 4, "build", null, NOW, 0, 2 * MIN));
+        } finally {
+            store.close();
+        }
+        store = new StatsStore(db);
+        try {
+            var kinds = new java.util.HashMap<Long, String>();
+            for (StatsStore.QueueItemRow r : store.longestQueueItems(0, NOW + 1, 10)) {
+                kinds.put(r.id(), r.kind());
+            }
+            assertEquals("scan", kinds.get(1L));
+            assertEquals("build", kinds.get(2L));
         } finally {
             store.close();
         }
