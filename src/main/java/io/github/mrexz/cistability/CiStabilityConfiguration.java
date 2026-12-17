@@ -11,6 +11,7 @@ import io.github.mrexz.cistability.config.FlowStepConfig;
 import io.github.mrexz.cistability.config.JiraSource;
 import io.github.mrexz.cistability.config.LaneConfig;
 import io.github.mrexz.cistability.config.QueueAlerts;
+import io.github.mrexz.cistability.config.ReportConfig;
 import io.github.mrexz.cistability.config.ViewConfig;
 import io.github.mrexz.cistability.notify.Notifier;
 import java.util.ArrayList;
@@ -45,6 +46,7 @@ public class CiStabilityConfiguration extends GlobalConfiguration {
     private BitbucketSource bitbucket;
     private JiraSource jira;
     private QueueAlerts queue;
+    private ReportConfig report;
 
     /** The views as the runtime model; rebuilt on change. */
     @CheckForNull
@@ -84,6 +86,7 @@ public class CiStabilityConfiguration extends GlobalConfiguration {
         bitbucket = null; // an unchecked optional block sends no key
         jira = null;
         queue = null;
+        report = null;
         req.bindJSON(this, json);
         changed();
         return true;
@@ -172,6 +175,25 @@ public class CiStabilityConfiguration extends GlobalConfiguration {
     public void setQueue(QueueAlerts queue) {
         this.queue = queue;
         changed();
+    }
+
+    /** The Report tab's flows and thresholds; null: every flow, default thresholds. */
+    @CheckForNull
+    public ReportConfig getReport() {
+        return report;
+    }
+
+    @DataBoundSetter
+    public void setReport(ReportConfig report) {
+        this.report = report;
+        changed();
+    }
+
+    /** {@link #getReport()}, or the defaults. */
+    @NonNull
+    public ReportConfig reportSettings() {
+        ReportConfig r = report;
+        return r != null ? r : new ReportConfig();
     }
 
     /** Whether runs of this project are recorded: a view or a delivery flow step takes it. */

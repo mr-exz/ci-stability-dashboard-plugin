@@ -92,6 +92,13 @@ class ConfigurationAsCodeTest {
         assertNull(c.getQueue().getJobs());
         assertEquals(java.util.Set.of("agent"), c.getQueue().reasonSet());
         assertEquals("acme-mattermost", c.getQueue().getNotify().get(0).getConnection());
+
+        // the Report tab
+        assertTrue(c.getReport().covers("component-to-image"));
+        assertEquals(80, c.reportSettings().getPassWarningPercent());
+        assertEquals(50, c.reportSettings().getPassCriticalPercent());
+        assertEquals(30, c.reportSettings().getUnexplainedPercent());
+        assertEquals(3, c.reportSettings().getFallingPeriods());
     }
 
     @Test
