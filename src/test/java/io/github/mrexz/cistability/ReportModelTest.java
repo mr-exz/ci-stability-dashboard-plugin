@@ -158,7 +158,8 @@ class ReportModelTest {
         assertEquals("critical", r.getJSONArray("findings").getJSONObject(0).getString("level"), "critical first");
 
         JSONObject step = r.getJSONArray("steps").getJSONObject(1);
-        assertEquals(8, step.getInt("failed_runs"));
+        assertEquals(8, step.getInt("runs"), "nfs 4, cp 1 + 3");
+        assertEquals(7, step.getInt("failed_runs"), "every promotion but cp's first");
         JSONObject top = step.getJSONArray("failures").getJSONObject(0);
         assertEquals(ReportModel.NO_STAGE, top.getString("kind"), "4 with no failed stage, 3 at Build image");
 
