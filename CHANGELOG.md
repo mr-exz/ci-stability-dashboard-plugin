@@ -16,6 +16,7 @@ notes. Versions 2 to 17 were `<commit count>.v<commit hash>`; 18.0.0 is newer th
 - `report:` (optional, System form *Report tab settings*): which flows the tab covers and the thresholds of its
   findings: pass rate warning / critical, minimum runs, failures in a row, never delivered, failures without a
   stage, falling periods. Without it: every flow, the defaults.
+- The bundled SQLite driver (sqlite-jdbc) is 3.55.0.0, was 3.54.1.0. Existing stores and exports read as before.
 
 ## 18.5.0 (2026-12-05)
 
