@@ -5,6 +5,18 @@ Changes go under it; a new version is a new section on top. When it reaches main
 [GitHub Releases](https://github.com/mr-exz/ci-stability-dashboard-plugin/releases) with that section as the
 notes. Versions 2 to 17 were `<commit count>.v<commit hash>`; 18.0.0 is newer than all of them.
 
+## 18.6.0 (2026-12-17)
+
+- **Report tab** (with delivery flows): each flow as one page for people outside the team. A verdict line, tiles
+  (changes delivered, changes, time to the last step, build time spent on failed runs) against the period before,
+  *Needs attention* findings, the steps with their pass rate and stages (median time, how often each was the
+  first to fail), where the time of a delivered change goes, changes per day or week, where runs fail (the first
+  failed stage, or *no failed stage* when every stage passed and the build failed), and per component every run
+  as a dot linked to its build.
+- `report:` (optional, System form *Report tab settings*): which flows the tab covers and the thresholds of its
+  findings: pass rate warning / critical, minimum runs, failures in a row, never delivered, failures without a
+  stage, falling periods. Without it: every flow, the defaults.
+
 ## 18.5.0 (2026-12-05)
 
 - Long running alerts name the build first (`Long running: #148 Create stand running 8m 05s`): two builds over the

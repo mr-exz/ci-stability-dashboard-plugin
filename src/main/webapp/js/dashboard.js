@@ -546,7 +546,7 @@
     return chart;
   }
 
-  var PAGES = ["builds", "prs", "queue", "alerts", "log"];
+  var PAGES = ["builds", "prs", "queue", "alerts", "log", "report"];
 
   /** Queue: the build queue over the period (sampled every minute), KPIs against the period before. */
   function renderQueue(model) {
@@ -860,6 +860,7 @@
     var pages = PAGES.filter(function (k) {
       if (k === "prs") return prFlows.length > 0;
       if (k === "log") return !!model.log; // administrators only
+      if (k === "report") return !!(model.report && model.report.length); // with delivery flows
       return true;
     });
     var dayAgo = model.generated_ms - DAY;
@@ -896,6 +897,10 @@
     }
     content.queue = renderQueue(model);
     root.appendChild(content.queue);
+    if (model.report && model.report.length) {
+      content.report = renderReport(model);
+      root.appendChild(content.report);
+    }
 
     var page = loadPref("page", "builds");
     if (pages.indexOf(page) < 0) page = "builds";
@@ -904,6 +909,7 @@
       if (k === "alerts") return "Alerts" + (alerts.length ? " (" + alerts.length + ")" : "");
       if (k === "log") return "Log";
       if (k === "queue") return "Queue";
+      if (k === "report") return "Report";
       return "Builds";
     }
     function show() {
@@ -919,7 +925,7 @@
       pages.forEach(function (k) { content[k].hidden = k !== page; });
       periodBox.hidden = page === "log"; // the current state, no period
       if (page === "builds") window.dispatchEvent(new Event("resize"));
-      if ((page === "queue" || page === "alerts") && content[page].cisDraw) content[page].cisDraw(); // echarts needs it visible
+      if ((page === "queue" || page === "alerts" || page === "report") && content[page].cisDraw) content[page].cisDraw(); // echarts needs it visible
     }
     show();
   }
@@ -1408,6 +1414,260 @@
     card.cisDraw = draw;
     window.addEventListener("resize", function () { charts.forEach(function (ch) { ch.resize(); }); });
     return card;
+  }
+
+  // --- Report: a summary of each delivery flow for people outside the team -----
+
+  function jobRunHref(job, number) {
+    var root = document.getElementById("cis-root").getAttribute("data-root-url") || "";
+    return root + "/job/" + job.split("/").map(encodeURIComponent).join("/job/") + "/" + number + "/";
+  }
+
+  function pctOf(v) {
+    return v == null ? "–" : Math.round(v * 100) + "%";
+  }
+
+  /** One sentence on the flow: how many changes got through, against the period before, and how fast. */
+  function reportVerdict(r) {
+    var c = r.current, p = r.previous;
+    var last = r.steps[r.steps.length - 1].name;
+    var ended = c.delivered + c.failed;
+    if (!c.chains) return "No changes went into " + r.steps[0].name + " in this period.";
+    if (!ended) return c.chains + " changes went into " + r.steps[0].name + "; none has finished yet.";
+    var s = c.delivered + " of " + ended + " finished changes reached " + last;
+    if (c.rate != null) s += " (" + pctOf(c.rate) + ")";
+    if (p.rate != null && c.rate != null && Math.round(p.rate * 100) !== Math.round(c.rate * 100)) {
+      s += ", " + (c.rate > p.rate ? "up" : "down") + " from " + pctOf(p.rate) + " " + period.before;
+    }
+    s += ".";
+    if (c.open) s += " " + c.open + " still in progress or stopped.";
+    if (c.lead_median != null) s += " A delivered change takes " + fmtDur(c.lead_median) + " (median).";
+    return s;
+  }
+
+  function reportFindings(r) {
+    var box = el("div", "cis-report__findings");
+    box.appendChild(el("h3", null, "Needs attention"));
+    if (!r.findings.length) {
+      box.appendChild(el("p", "cis-good", "Nothing crossed the report thresholds in this period."));
+      return box;
+    }
+    r.findings.forEach(function (f) {
+      var row = el("div", "cis-alert" + (f.level === "critical" ? " cis-alert--critical" : ""));
+      row.appendChild(el("span", "cis-alert__level", f.level === "critical" ? "CRITICAL" : "WARNING"));
+      row.appendChild(el("span", null, f.text));
+      box.appendChild(row);
+    });
+    return box;
+  }
+
+  /** The steps left to right: pass rate, median time, the stages with their median time and failures. */
+  function reportSteps(r) {
+    var box = el("div", "cis-report__steps");
+    r.steps.forEach(function (s, k) {
+      if (k) box.appendChild(el("div", "cis-report__arrow", "→"));
+      var bad = s.rate != null && s.runs > 0 && s.rate < r.pass_warning;
+      var card = el("div", "cis-report__step" + (bad ? " cis-report__step--bad" : ""));
+      card.appendChild(el("div", "cis-report__step-name", s.name));
+      card.appendChild(el("div", "cis-muted",
+        s.runs ? s.passed + " of " + s.runs + " runs passed (" + pctOf(s.rate) + ")" : "no runs"));
+      if (s.median_ms != null) card.appendChild(el("div", "cis-muted", "median " + fmtDur(s.median_ms)));
+      if (s.stages.length) {
+        var list = el("div", "cis-report__stages");
+        s.stages.forEach(function (st) {
+          var line = el("div");
+          line.appendChild(el("span", null, st.name));
+          var right = el("span");
+          if (st.failed) right.appendChild(el("b", "cis-bad", st.failed + " failed "));
+          right.appendChild(document.createTextNode(st.median_ms != null ? fmtDur(st.median_ms) : ""));
+          line.appendChild(right);
+          list.appendChild(line);
+        });
+        card.appendChild(list);
+      }
+      box.appendChild(card);
+    });
+    return box;
+  }
+
+  /** Where the time of a delivered change goes: per step the wait before it and its run (medians). */
+  function reportTime(r) {
+    var c = r.current;
+    var box = el("div", "cis-report__time");
+    var parts = [];
+    r.steps.forEach(function (s, k) {
+      if (k && c.wait_median[k] != null) parts.push(["Wait for " + s.name, c.wait_median[k], true]);
+      if (c.run_median[k] != null) parts.push([s.name, c.run_median[k], false]);
+    });
+    var max = Math.max.apply(null, parts.map(function (p) { return p[1]; }).concat([1]));
+    parts.forEach(function (p) {
+      var row = el("div", "cis-report__bar-row");
+      row.appendChild(el("span", p[2] ? "cis-muted" : null, p[0]));
+      var bar = el("div", "cis-report__bar");
+      var fill = el("i", p[2] ? "cis-report__fill--wait" : null);
+      fill.style.width = Math.max(1, (p[1] / max) * 100) + "%";
+      bar.appendChild(fill);
+      row.appendChild(bar);
+      row.appendChild(el("span", "cis-report__num", fmtDur(p[1])));
+      box.appendChild(row);
+    });
+    return box;
+  }
+
+  /** Per step with failures: the first failed stage of each failed run. */
+  function reportFailures(r) {
+    var box = el("div", "cis-report__failures");
+    r.steps.forEach(function (s) {
+      if (!s.failed_runs) return;
+      var part = el("div", "cis-report__fail-step");
+      part.appendChild(el("h4", null, s.name + ": " + s.failed_runs + " failed runs"));
+      s.failures.forEach(function (f) {
+        var label = f.kind === "stage" ? f.stage
+          : f.kind === "none" ? "No failed stage (every stage passed, the build failed)"
+          : "No stage data";
+        var row = el("div", "cis-report__bar-row");
+        row.appendChild(el("span", f.kind === "stage" ? null : "cis-muted", label));
+        var bar = el("div", "cis-report__bar");
+        var fill = el("i", "cis-report__fill--bad");
+        fill.style.width = Math.max(1, (f.count / s.failed_runs) * 100) + "%";
+        bar.appendChild(fill);
+        row.appendChild(bar);
+        row.appendChild(el("span", "cis-report__num", String(f.count)));
+        part.appendChild(row);
+      });
+      box.appendChild(part);
+    });
+    if (!box.children.length) box.appendChild(el("p", "cis-good", "No failed runs in this period."));
+    return box;
+  }
+
+  /** Per component: changes, delivered, and every attempt as a dot (oldest left), linked to its build. */
+  function reportRows(r) {
+    var wrap = el("div", "cis-table-wrap");
+    var table = el("table", "jenkins-table jenkins-table--small cis-table");
+    var hr = el("tr");
+    ["Component", "Changes", "Delivered", "Runs passed", "Every run, oldest first"].forEach(function (h, i) {
+      hr.appendChild(el("th", i && i < 4 ? "cis-num" : null, h));
+    });
+    var thead = el("thead");
+    thead.appendChild(hr);
+    table.appendChild(thead);
+    var tbody = el("tbody");
+    r.rows.forEach(function (row) {
+      var tr = el("tr");
+      tr.appendChild(el("td", null, row.label));
+      tr.appendChild(el("td", "cis-cell", String(row.chains)));
+      var d = el("td", "cis-cell" + (row.delivered === 0 && row.failed > 0 ? " cis-bad" : ""), String(row.delivered));
+      tr.appendChild(d);
+      var rate = row.attempts_n ? row.passed_n / row.attempts_n : null;
+      tr.appendChild(el("td", "cis-cell" + (rate != null && rate < r.pass_critical ? " cis-bad" : ""),
+        row.passed_n + " of " + row.attempts_n));
+      var dots = el("td", "cis-report__dots");
+      row.attempts.forEach(function (a) {
+        var ok = a.result === "SUCCESS";
+        var dot = el("a", "cis-report__dot " + (ok ? "cis-report__dot--ok" : "cis-report__dot--fail"), "●");
+        dot.href = jobRunHref(a.job, a.number);
+        dot.title = r.steps[a.step].name + " · " + a.job + " #" + a.number + " · " + a.result + " · " + fmtTime(a.start_ms);
+        dots.appendChild(dot);
+      });
+      tr.appendChild(dots);
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    return wrap;
+  }
+
+  function renderReportFlow(r) {
+    var card = el("section", "cis-section cis-report");
+    var head = el("div", "cis-section__head");
+    head.appendChild(el("h2", null, r.title));
+    head.appendChild(el("span", "cis-muted", r.steps.map(function (s) { return s.name; }).join(" → ")));
+    card.appendChild(head);
+    card.appendChild(el("p", "cis-report__verdict", reportVerdict(r)));
+
+    var c = r.current, p = r.previous;
+    var last = r.steps[r.steps.length - 1].name;
+    var kpis = el("div", "cis-kpis");
+    kpis.appendChild(kpiTile("Changes delivered", c.rate, p.rate, pctOf, false,
+      c.delivered + " of " + (c.delivered + c.failed) + " finished"));
+    kpis.appendChild(kpiTile("Changes", c.chains, p.chains, fmtInt, false, c.attempts + " runs across the steps"));
+    kpis.appendChild(kpiTile("Time to " + last + ", median", c.lead_median, p.lead_median, fmtDur, true,
+      c.lead_p90 != null ? "slowest 10%: over " + fmtDur(c.lead_p90) : null));
+    kpis.appendChild(kpiTile("Time spent on failed runs", c.lost_ms, p.lost_ms, fmtDur, true, "build time, all steps"));
+    card.appendChild(kpis);
+
+    card.appendChild(reportFindings(r));
+    if (!c.chains) return card;
+
+    card.appendChild(el("h3", null, "The steps"));
+    card.appendChild(reportSteps(r));
+    if (c.delivered) {
+      card.appendChild(el("h3", null, "Where the time of a delivered change goes (median)"));
+      card.appendChild(reportTime(r));
+    }
+    card.appendChild(el("h3", null, "Changes per " + (r.columns.length && r.columns[0].daily ? "day" : "week")));
+    var chartBox = el("div", "cis-chart");
+    card.appendChild(chartBox);
+    card.appendChild(el("h3", null, "Where runs fail"));
+    card.appendChild(reportFailures(r));
+    card.appendChild(el("h3", null, "By component"));
+    card.appendChild(reportRows(r));
+
+    var chart = null;
+    card.cisDraw = function () {
+      if (typeof echarts === "undefined") return;
+      if (chart) { chart.resize(); return; }
+      var text = cssVar("--text-color", "#333");
+      var grid = cssVar("--light-grey", "#ddd");
+      var ok = cssVar("--success-color", "#138347");
+      var bad = cssVar("--error-color", "#cc0003");
+      var labels = r.columns.map(function (col) {
+        return colLabel({ start: new Date(col.start_ms).toISOString().slice(0, 10), daily: col.daily });
+      });
+      chart = echarts.init(chartBox);
+      chart.setOption({
+        animation: false,
+        textStyle: { color: text },
+        legend: { top: 0, textStyle: { color: text } },
+        tooltip: { trigger: "axis", confine: true },
+        grid: { left: 40, right: 48, top: 30, bottom: 24 },
+        xAxis: { type: "category", data: labels, axisLabel: { color: text, fontSize: 10 } },
+        yAxis: [
+          { type: "value", minInterval: 1, axisLabel: { color: text, fontSize: 10 }, splitLine: { lineStyle: { color: grid } } },
+          { type: "value", min: 0, max: 100, axisLabel: { color: text, fontSize: 10, formatter: "{value}%" }, splitLine: { show: false } },
+        ],
+        series: [
+          { name: "Delivered", type: "bar", stack: "c", itemStyle: { color: ok },
+            data: r.columns.map(function (x) { return x.delivered; }) },
+          { name: "Failed", type: "bar", stack: "c", itemStyle: { color: bad },
+            data: r.columns.map(function (x) { return x.failed; }) },
+          { name: "In progress / stopped", type: "bar", stack: "c", itemStyle: { color: grid },
+            data: r.columns.map(function (x) { return x.chains - x.delivered - x.failed; }) },
+          { name: "Delivered %", type: "line", yAxisIndex: 1, connectNulls: true, itemStyle: { color: text },
+            label: { show: true, color: text, fontSize: 10, formatter: function (x) { return x.value == null ? "" : x.value + "%"; } },
+            data: r.columns.map(function (x) { return x.rate == null ? null : Math.round(x.rate * 100); }) },
+        ],
+      });
+      window.addEventListener("resize", function () { chart.resize(); });
+    };
+    return card;
+  }
+
+  function renderReport(model) {
+    var box = el("div", "cis-report-page");
+    box.appendChild(el("p", "cis-muted cis-note",
+      period.label + ", compared with " + period.before + ". A change is one run of a flow's first step; it is " +
+      "delivered when every step after it passed. Runs: every run of a step for those changes, retries included. " +
+      "Thresholds: Manage Jenkins → System → CI Stability → Report tab settings."));
+    var draws = [];
+    model.report.forEach(function (r) {
+      var card = renderReportFlow(r);
+      box.appendChild(card);
+      if (card.cisDraw) draws.push(card.cisDraw);
+    });
+    box.cisDraw = function () { draws.forEach(function (d) { d(); }); };
+    return box;
   }
 
   function load(root, wasRunning) {

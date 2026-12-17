@@ -1,0 +1,35 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
+  <f:entry title="Flows" field="flows"
+           description="Regex on the delivery flow id: the flows the Report tab covers. Empty: every flow.">
+    <f:textbox/>
+  </f:entry>
+  <f:entry title="Pass rate warning (%)" field="passWarningPercent"
+           description="A step, or the whole flow, passing less than this share of its runs in the period needs attention. Default: 80.">
+    <f:number default="80" min="0" max="100"/>
+  </f:entry>
+  <f:entry title="Pass rate critical (%)" field="passCriticalPercent"
+           description="Below this share it is critical. Default: 50.">
+    <f:number default="50" min="0" max="100"/>
+  </f:entry>
+  <f:entry title="Minimum runs" field="minRuns"
+           description="Fewer runs than this in the period: too few to judge a pass rate. Default: 5.">
+    <f:number default="5" min="1"/>
+  </f:entry>
+  <f:entry title="Failures in a row" field="streak"
+           description="A component whose last attempts failed this many times in a row needs attention. 0: off. Default: 3.">
+    <f:number default="3" min="0"/>
+  </f:entry>
+  <f:entry title="Never delivered after" field="neverDelivered"
+           description="A component with at least this many changes in the period and none delivered is critical. 0: off. Default: 3.">
+    <f:number default="3" min="0"/>
+  </f:entry>
+  <f:entry title="Failures without a stage (%)" field="unexplainedPercent"
+           description="A step whose failed runs show no failed stage this often (the reason is only in the build log) needs attention. 0: off. Default: 30.">
+    <f:number default="30" min="0" max="100"/>
+  </f:entry>
+  <f:entry title="Falling periods" field="fallingPeriods"
+           description="The delivery rate falling this many chart columns (days or weeks) in a row needs attention. 0: off. Default: 3.">
+    <f:number default="3" min="0"/>
+  </f:entry>
+</j:jelly>

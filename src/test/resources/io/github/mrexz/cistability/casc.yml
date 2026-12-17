@@ -26,6 +26,15 @@ unclassified:
       notify:
         - connection: "acme-mattermost"
           channel: "ci-alerts"
+    report:                                                # optional: the Report tab (without it: every flow, these defaults)
+      flows: ".*"                                          # regex on the flow id: the flows the tab covers
+      passWarningPercent: 80                               # a step or flow passing less than this share needs attention
+      passCriticalPercent: 50                              # ...below this it is critical
+      minRuns: 5                                           # fewer runs in the period: too few to judge a pass rate
+      streak: 3                                            # a component failing this many times in a row (0: off)
+      neverDelivered: 3                                    # this many changes and none delivered: critical (0: off)
+      unexplainedPercent: 30                               # failed runs without a failed stage this often (0: off)
+      fallingPeriods: 3                                    # delivery rate falling this many columns in a row (0: off)
     connections:
       - mattermost:
           id: "acme-mattermost"

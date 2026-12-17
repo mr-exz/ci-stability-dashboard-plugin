@@ -18,6 +18,7 @@ keeping months of builds.
 - [Getting started](#getting-started)
 - [Configuration](#configuration)
 - [Delivery flows](#delivery-flows)
+- [Report](#report)
 - [Pull requests and tasks](#pull-requests-and-tasks)
 - [Alerts](#alerts)
 - [Prometheus](#prometheus)
@@ -43,6 +44,8 @@ keeping months of builds.
     marked when any is active.
   - **Log** (administrators): recalculations, reads of pull requests, alerts sent, imports and
     configuration problems, newest first; kept in memory since Jenkins started (the newest 1000).
+  - **Report** (with delivery flows): a summary of each flow for people outside the team, see
+    [Report](#report).
 - **Period** (one setting for Builds, Pull requests and the job pages, remembered per browser): this week, this month, 7 days (default),
   2 weeks, 30 days (daily columns, UTC), 3 months, 6 months, a year (weekly columns, from Monday). KPIs compare
   it with the period before: the week, the month, the same number of days.
@@ -148,6 +151,44 @@ A chain starts at a first-step run. The lead time to a step runs from that run's
 successful end; per step it splits into *wait* (queue, approvals) and *run*. A chain is delivered, failed at a
 step, in progress, or stopped (nothing went on for a day). Chains are counted from the first one that ever got
 linked, so history from before the later jobs existed is not reported as stopped.
+
+## Report
+
+The **Report** tab turns each delivery flow into one page you can show to someone outside the team. It follows
+the dashboard's period and compares it with the period before.
+
+- **Verdict**: how many changes reached the last step, against the period before, and how long a delivered
+  change takes (median).
+- **Tiles**: changes delivered (share of the finished ones), changes, time to the last step (median, slowest
+  10%), and build time spent on failed runs.
+- **Needs attention**: findings written from the numbers, critical first (see the thresholds below).
+- **The steps**: per step, how many of its runs passed and its median time; its stages in pipeline order, with
+  their median time and how often each was the first to fail.
+- **Where the time goes**: per step, the median wait before it and its run, over delivered changes.
+- **Changes per day or week**: delivered, failed, in progress, and the share delivered.
+- **Where runs fail**: per step, the first failed stage of each failed run. *No failed stage* means every stage
+  passed and the build still failed, so the reason is only in the build log (a test report or a `post`
+  step that set the result).
+- **By component**: changes, delivered, runs passed, and every run as a dot (oldest first), linked to its build.
+
+A *change* is one run of the flow's first step; it is *delivered* when every step after it passed. *Runs* are
+every run of a step for those changes, retries included: a step tried three times for one change is three
+runs, one change.
+
+Thresholds (Manage Jenkins → System → CI Stability → *Report tab settings*, or JCasC `report:`; without the
+block every flow is covered with these defaults):
+
+| Setting | Default | Finding |
+| --- | --- | --- |
+| `flows` | every flow | regex on the flow id: the flows the tab covers |
+| `passWarningPercent` / `passCriticalPercent` | 80 / 50 | the flow's delivered share, or a step's passed runs, below this |
+| `minRuns` | 5 | fewer runs (or finished changes) in the period: no pass rate finding |
+| `streak` | 3 | a component whose last runs failed this many times in a row |
+| `neverDelivered` | 3 | a component with this many changes and none delivered (critical) |
+| `unexplainedPercent` | 30 | a step whose failed runs show no failed stage this often |
+| `fallingPeriods` | 3 | the delivered share falling this many chart columns in a row |
+
+`0` turns a finding off (`streak`, `neverDelivered`, `unexplainedPercent`, `fallingPeriods`).
 
 ## Pull requests and tasks
 

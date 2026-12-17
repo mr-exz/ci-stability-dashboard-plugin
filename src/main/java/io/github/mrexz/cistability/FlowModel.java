@@ -65,6 +65,45 @@ final class FlowModel {
         return job + "#" + number;
     }
 
+    /** The runs of a step linked to a run of the previous step (by the step's link kinds), in link order. */
+    @NonNull
+    static List<StatsStore.RunRow> candidates(
+            @NonNull Flow.Step step,
+            @NonNull StatsStore.RunRow prev,
+            @NonNull Map<String, StatsStore.RunRow> runs,
+            @NonNull Map<String, List<StatsStore.LinkRow>> incoming) {
+        List<StatsStore.RunRow> cands = new ArrayList<>();
+        for (StatsStore.LinkRow l : incoming.getOrDefault(key(prev.job(), prev.number()), List.of())) {
+            if (!step.linkBy().contains(l.kind())) {
+                continue;
+            }
+            StatsStore.RunRow r = runs.get(key(l.job(), l.number()));
+            if (r != null && step.takes(r) && !cands.contains(r)) {
+                cands.add(r);
+            }
+        }
+        return cands;
+    }
+
+    /** Runs by {@code job#number}. */
+    @NonNull
+    static Map<String, StatsStore.RunRow> byKey(@NonNull List<StatsStore.RunRow> runs) {
+        Map<String, StatsStore.RunRow> out = new HashMap<>();
+        runs.forEach(r -> out.put(key(r.job(), r.number()), r));
+        return out;
+    }
+
+    /** Links by the run they point to ({@code toJob#toNumber}). */
+    @NonNull
+    static Map<String, List<StatsStore.LinkRow>> incoming(@NonNull List<StatsStore.LinkRow> links) {
+        Map<String, List<StatsStore.LinkRow>> out = new HashMap<>();
+        for (StatsStore.LinkRow l : links) {
+            out.computeIfAbsent(key(l.toJob(), l.toNumber()), k -> new ArrayList<>())
+                    .add(l);
+        }
+        return out;
+    }
+
     /** Follow the links from a first-step run through the steps. */
     @NonNull
     static Chain follow(
@@ -82,16 +121,7 @@ final class FlowModel {
         StatsStore.RunRow cur = first;
         for (int k = 1; k < flow.steps().size(); k++) {
             Flow.Step step = flow.steps().get(k);
-            List<StatsStore.RunRow> cands = new ArrayList<>();
-            for (StatsStore.LinkRow l : incoming.getOrDefault(key(cur.job(), cur.number()), List.of())) {
-                if (!step.linkBy().contains(l.kind())) {
-                    continue;
-                }
-                StatsStore.RunRow r = runs.get(key(l.job(), l.number()));
-                if (r != null && step.takes(r) && !cands.contains(r)) {
-                    cands.add(r);
-                }
-            }
+            List<StatsStore.RunRow> cands = candidates(step, cur, runs, incoming);
             long prevEnd = cur.startedMs() + cur.durationMs();
             if (cands.isEmpty()) {
                 String status = nowMs - prevEnd > STOPPED_AFTER ? "stopped" : "waiting";
@@ -158,13 +188,8 @@ final class FlowModel {
             @NonNull List<StatsStore.LinkRow> links,
             long since,
             long nowMs) {
-        Map<String, StatsStore.RunRow> byKey = new HashMap<>();
-        runs.forEach(r -> byKey.put(key(r.job(), r.number()), r));
-        Map<String, List<StatsStore.LinkRow>> incoming = new HashMap<>();
-        for (StatsStore.LinkRow l : links) {
-            incoming.computeIfAbsent(key(l.toJob(), l.toNumber()), k -> new ArrayList<>())
-                    .add(l);
-        }
+        Map<String, StatsStore.RunRow> byKey = byKey(runs);
+        Map<String, List<StatsStore.LinkRow>> incoming = incoming(links);
         List<Chain> out = new ArrayList<>();
         Flow.Step first = flow.steps().get(0);
         long from = Math.max(since, measuredFrom(flow, byKey, incoming));

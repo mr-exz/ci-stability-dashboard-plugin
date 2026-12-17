@@ -294,7 +294,15 @@ public class CiStabilityAction implements RootAction {
             }
             features = new FeatureModel.Data(prs, store.allIssues(), store.allRunCommits(), cfg.getJira() != null);
         }
-        model.put("flows", FlowModel.compute(runs, store.allLinks(), cfg.flows(), nowMs, schedule, features));
+        List<StatsStore.LinkRow> links = store.allLinks();
+        model.put("flows", FlowModel.compute(runs, links, cfg.flows(), nowMs, schedule, features));
+        // the Report tab: the same chains, with every attempt and its first failed stage
+        model.put(
+                "report",
+                cfg.flows().isEmpty()
+                        ? new JSONArray()
+                        : ReportModel.compute(
+                                runs, store.allStages(), links, cfg.flows(), nowMs, schedule, cfg.reportSettings()));
         model.put("sources", PullRequestSync.get().status());
         model.put(
                 "queue", QueueModel.compute(store, schedule, nowMs, cfg.getQueue(), CiStabilityAction::visibleJobUrl));
