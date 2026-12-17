@@ -454,13 +454,14 @@ final class ReportModel {
             }
             double r = s.getDouble("rate");
             if (r < warn) {
-                Object pr = s.get("prev_rate");
+                String before = s.get("prev_rate") instanceof JSONNull
+                        ? ""
+                        : ", " + pct(s.getDouble("prev_rate")) + " the period before";
                 out.add(finding(
                         r < crit ? "critical" : "warning",
                         "step",
-                        s.getString("name") + " passed " + s.getInt("passed") + " of " + runs + " runs (" + pct(r)
-                                + ")" + (pr instanceof JSONNull ? "" : ", " + pct(s.getDouble("prev_rate")) + " the period before")
-                                + "."));
+                        s.getString("name") + " passed " + s.getInt("passed") + " of " + runs + " runs (" + pct(r) + ")"
+                                + before + "."));
             }
             int failedRuns = s.getInt("failed_runs");
             if (cfg.getUnexplainedPercent() > 0 && failedRuns >= cfg.getMinRuns()) {
