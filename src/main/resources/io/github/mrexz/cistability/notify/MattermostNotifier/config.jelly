@@ -1,0 +1,19 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form" xmlns:c="/lib/credentials">
+  <f:entry title="Id" field="id" description="Views refer to this connection by its id.">
+    <f:textbox placeholder="mattermost"/>
+  </f:entry>
+  <f:entry title="Server URL" field="url">
+    <f:textbox placeholder="https://mattermost.example.com"/>
+  </f:entry>
+  <f:entry title="Credentials" field="credentialsId">
+    <c:select/>
+  </f:entry>
+  <f:entry title="Team" field="team">
+    <f:textbox placeholder="acme"/>
+  </f:entry>
+  <f:entry title="Default channel" field="channel" description="Used when a view's target names no channel, and by the test message.">
+    <f:textbox placeholder="ci-notifications"/>
+  </f:entry>
+  <f:validateButton title="Send test message" progress="Sending…" method="testSend" with="url,credentialsId,team,channel"/>
+</j:jelly>

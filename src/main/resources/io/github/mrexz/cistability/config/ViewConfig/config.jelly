@@ -1,0 +1,19 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
+  <f:entry title="Name" field="name">
+    <f:textbox placeholder="Components"/>
+  </f:entry>
+  <f:entry title="Jobs" field="jobs"
+           description="Regex on the full name of a multibranch project or plain job; a (?&lt;name&gt;…) group gives the row label.">
+    <f:textbox placeholder="components/(?&lt;name&gt;.+)-build"/>
+  </f:entry>
+  <f:entry title="Lanes" description="How branch runs split into lanes, first match wins. None: Main (master|main), Release (release/*, support/*), PR, Dev (the rest).">
+    <f:repeatableProperty field="lanes" add="Add lane" header="Lane"/>
+  </f:entry>
+  <f:section title="Alerts">
+    <f:property field="alerts"/>
+  </f:section>
+  <f:entry title="Notify" description="Where the alerts of this view go.">
+    <f:repeatableProperty field="notify" add="Add target" header="Target"/>
+  </f:entry>
+</j:jelly>

@@ -1,0 +1,18 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
+  <f:entry title="Name" field="name">
+    <f:textbox placeholder="Build image"/>
+  </f:entry>
+  <f:entry title="Step" field="step" description="The name of the flow's step whose run this box shows. Empty: a box with nothing behind it (in a planned tier).">
+    <f:textbox placeholder="Verified"/>
+  </f:entry>
+  <f:entry title="Stages" field="stages" description="Regex on the stage name: the stages of that run this box stands for (failed when one failed, its time: their sum). Empty: the whole run.">
+    <f:textbox placeholder="Build image|image-build"/>
+  </f:entry>
+  <f:entry field="parallel">
+    <f:checkbox title="Runs beside the boxes before it (in parallel)"/>
+  </f:entry>
+  <f:entry>
+    <div align="right"><f:repeatableDeleteButton/></div>
+  </f:entry>
+</j:jelly>

@@ -1,0 +1,86 @@
+# Releases to GitHub: until the plugin is hosted in the jenkinsci organization (cd.yaml is for then).
+#
+# The version is the top "## x.y.z" heading of CHANGELOG.md (pom.xml takes it as -Drevision). A push to main with
+# a version that has no release yet is released as that version; any other push does nothing. "Run workflow" on the Actions page releases main if
+# its version is not released yet. Nothing is committed back to main.
+#
+# Release notes: only the "## x.y.z" section of CHANGELOG.md, up to the next "## " heading.
+name: Release (GitHub)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository_owner != 'jenkinsci'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the tags: is this version released?
+
+      - name: Is it a release?
+        id: check
+        run: |
+          version=$(awk '/^## [0-9]+\.[0-9]+\.[0-9]+/ {print $2; exit}' CHANGELOG.md)
+          if [ -z "$version" ]; then
+            echo "::error::no '## x.y.z' heading in CHANGELOG.md"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/$version" >/dev/null; then
+            echo "$version is already released: nothing to do."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "releasing $version"
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-java@v6
+        if: steps.check.outputs.release == 'true'
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+
+      - name: Build and test
+        if: steps.check.outputs.release == 'true'
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          mvn -B -ntp "-Drevision=$VERSION" verify
+          built=$(unzip -p target/ci-stability-dashboard.hpi META-INF/MANIFEST.MF | tr -d '\r' \
+            | sed -n 's/^Plugin-Version: //p')
+          [ "$built" = "$VERSION" ] || { echo "::error::built '$built', expected '$VERSION'"; exit 1; }
+
+      - name: Release notes from CHANGELOG.md
+        if: steps.check.outputs.release == 'true'
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          awk -v h="## $VERSION" 'index($0, h) == 1 && (length($0) == length(h) || substr($0, length(h) + 1, 1) == " ") {on=1; next}
+            /^## / {on=0} on' CHANGELOG.md > notes.md
+          sed -i -e '/./,$!d' notes.md # leading blank lines
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error::the '## $VERSION' section of CHANGELOG.md is empty"
+            exit 1
+          fi
+          cat notes.md
+
+      - name: Publish the release with the .hpi
+        if: steps.check.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          gh release create "$VERSION" target/ci-stability-dashboard.hpi \
+            --target "$GITHUB_SHA" --title "$VERSION" --notes-file notes.md

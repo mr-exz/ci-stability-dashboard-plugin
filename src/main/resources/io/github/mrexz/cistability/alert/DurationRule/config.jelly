@@ -1,0 +1,19 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
+  <f:description>Median (or p90) duration of the successful runs of the last 7 days against the 7 days before, as an increase in percent. Needs at least minRuns successful runs in each window.</f:description>
+  <f:entry field="enabled">
+    <f:checkbox title="Enabled" default="true"/>
+  </f:entry>
+  <f:entry title="Statistic (median or p90)" field="statistic">
+    <f:select/>
+  </f:entry>
+  <f:entry title="Warning at increase (%)" field="warningPercent">
+    <f:number default="25" min="0"/>
+  </f:entry>
+  <f:entry title="Critical at increase (%)" field="criticalPercent">
+    <f:number default="50" min="0"/>
+  </f:entry>
+  <f:entry title="Minimum successful runs per 7 days" field="minRuns">
+    <f:number default="5" min="0"/>
+  </f:entry>
+</j:jelly>

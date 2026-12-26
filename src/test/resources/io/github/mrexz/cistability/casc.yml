@@ -1,0 +1,144 @@
+# CI Stability: a full example. Drop into a directory CASC_JENKINS_CONFIG reads (e.g. jcasc/ci-stability.yml),
+# or paste into the dashboard's "Import configuration (YAML)".
+#
+# The jobs: a folder of multibranch component builds (components/<name>-build), a plain Pipeline job that tests
+# a component's packages on a test environment (promote-component, started by the component's master build), and
+# a multibranch image build (image-build) whose master builds the merge the promote run made.
+unclassified:
+  ciStability:
+    bitbucket:                                             # pull requests: repository and credentials of each project's Bitbucket source
+      lookbackDays: 365
+      refreshMinutes: 15
+    jira:                                                  # tasks: lead time from the issue's creation
+      url: "https://jira.example.com"
+      credentialsId: "jira-token"                          # Secret text (PAT, Bearer) or username/password
+      keyPattern: '\b(ACME|OPS)-[1-9][0-9]*\b'
+    queue:                                                 # build queue alerts, checked every minute
+      length:
+        warning: 10                                        # more builds than this waiting
+        critical: 30                                       # 0: no critical level
+      wait:
+        warningMinutes: 5                                  # a build waiting longer than this
+        criticalMinutes: 15
+      reasons: "agent"                                     # which waits count: agent (no free agent), blocked (by design)
+      # jobs: 'components/.*'                              # optional: only builds of these jobs count
+      # ignoreJobs: 'jenkins-maintenance/.*'               # optional: left out of the Queue tab and these alerts
+      notify:
+        - connection: "acme-mattermost"
+          channel: "ci-alerts"
+    tabs:                                                  # optional: what the tabs are called and their order
+      summary: "Report"                                    # one tab renamed; the others keep their names
+      order: "jobs, lifecycle"                             # these first; the rest follow in the default order
+    report:                                                # optional: the Summary tab (without it: every flow, these defaults)
+      flows: ".*"                                          # regex on the flow id: the flows the tab covers
+      passWarningPercent: 80                               # a step or flow passing less than this share needs attention
+      passCriticalPercent: 50                              # ...below this it is critical
+      minRuns: 5                                           # fewer runs in the period: too few to judge a pass rate
+      streak: 3                                            # a component failing this many times in a row (0: off)
+      neverDelivered: 3                                    # this many changes and none delivered: critical (0: off)
+      unexplainedPercent: 30                               # failed runs without a failed stage this often (0: off)
+      fallingPeriods: 3                                    # delivery rate falling this many columns in a row (0: off)
+    connections:
+      - mattermost:
+          id: "acme-mattermost"
+          url: "https://mattermost.example.com"                 # the Mattermost server base URL
+          credentialsId: "ci-bot-mattermost"               # username/password: logs in, posts as that user
+          team: "acme"
+          channel: "ci-notifications"              # default and test channel
+      - http:                                              # any service that takes POST {"text": ...}
+          id: "relay"
+          url: "https://relay.example.com/v1/team/{team}/channel/{channel}"
+          credentialsId: "relay-userpass"                  # optional: Basic auth (or Secret text: Bearer token)
+          team: "acme"
+          channel: "ci-notifications"
+    views:
+      - name: "Components"
+        jobs: 'components/(?<name>api|auth|billing|billing-model|events|mail|notify|search|tables|web)-build'
+        lanes:                                             # first match wins
+          - name: "Main"
+            branches: "master"
+          - name: "Release"
+            branches: "release/.*|support/.*"
+          - name: "PR"
+            pullRequests: true
+          - name: "Dev"
+            branches: ".*"
+        alerts:
+          lanes: "main,release"
+          redStreak:
+            enabled: true
+            warning: 2
+            critical: 3
+          successRate:
+            enabled: true
+            warningPercent: 90
+            criticalPercent: 75
+            minRuns: 5
+          durationRegression:
+            enabled: true
+            statistic: "median"
+            warningPercent: 25
+            criticalPercent: 50
+            minRuns: 5
+          flakiness:
+            enabled: true
+            warning: 2
+            critical: 5
+          buildTime:                                       # the newest run of a branch took too long (off by default)
+            enabled: true
+            warningMinutes: 30
+            criticalMinutes: 60
+        notify:
+          - connection: "acme-mattermost"
+            channel: "ci-notifications"
+      - name: "Image build"
+        jobs: "image-build"
+        alerts:
+          lanes: "main"
+        notify:
+          - connection: "acme-mattermost"
+      - name: "Image validation"
+        jobs: "promote-component"                          # plain Pipeline job: one lane, "all"
+        alerts:
+          lanes: "all"
+          flakiness:
+            enabled: false                                 # a plain job records no revisions
+          longRunning:                                     # still running past the limit, checked every minute (off by default)
+            enabled: true
+            stage: "Create environment"                          # a regex on the stage name; empty: the whole build
+            warningMinutes: 30
+            criticalMinutes: 60
+        notify:
+          - connection: "acme-mattermost"
+    flows:                                                 # lead time across jobs
+      - name: "Component to image"
+        steps:
+          - name: "Merged & built"                         # the master build a merge starts
+            jobs: 'components/(?<name>api|auth|billing|billing-model|events|mail|notify|search|tables|web)-build'
+            branches: "master"
+          - name: "Verified"                               # queued by the component build (build job:, SOURCE_URL)
+            jobs: "promote-component"
+            linkBy: "upstream,parameter"
+          - name: "Published"                              # the merged commit says "Verified: <promote run URL>"
+            jobs: "image-build"
+            branches: "master"
+            linkBy: "changelog"
+        pyramid:                                           # optional: how the History tab draws a chain; without it a tier per step
+          - title: "Component build"
+            boxes:
+              - name: "PR build"                           # these stages of the step's run, as one box
+                step: "Merged & built"
+                stages: "Build|Tests"
+              - name: "promote-component"                  # no stages: the whole run of the step
+                step: "Verified"
+          - title: "Regression"
+            planned: true                                  # drawn dashed: it does not run yet
+            boxes:
+              - name: "Hardware tests"
+        leadTime:                                          # the newest chain of a component took too long (off by default)
+          enabled: true
+          warningMinutes: 120                              # a chain still in progress counts its time so far
+          criticalMinutes: 240
+        notify:                                            # where the flow's alerts go
+          - connection: "acme-mattermost"
+            channel: "ci-notifications"

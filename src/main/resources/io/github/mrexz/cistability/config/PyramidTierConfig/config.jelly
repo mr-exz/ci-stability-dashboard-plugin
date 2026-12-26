@@ -1,0 +1,15 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
+  <f:entry title="Title" field="title">
+    <f:textbox placeholder="PR checks"/>
+  </f:entry>
+  <f:entry field="planned">
+    <f:checkbox title="Planned (drawn dashed: it does not run yet)"/>
+  </f:entry>
+  <f:entry title="Boxes" description="Left to right.">
+    <f:repeatableProperty field="boxes" add="Add box" header="Box"/>
+  </f:entry>
+  <f:entry>
+    <div align="right"><f:repeatableDeleteButton/></div>
+  </f:entry>
+</j:jelly>

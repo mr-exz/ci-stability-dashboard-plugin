@@ -1,0 +1,31 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
+  <f:entry title="Lifecycle" field="lifecycle" description="The name of the tab: the recent changes going through the delivery flows, as a pyramid. Empty: Lifecycle.">
+    <f:textbox placeholder="Lifecycle"/>
+  </f:entry>
+  <f:entry title="Statistics" field="statistics" description="The name of the tab: a delivery flow at a glance. Empty: Statistics.">
+    <f:textbox placeholder="Statistics"/>
+  </f:entry>
+  <f:entry title="Summary" field="summary" description="The name of the tab: a delivery flow for people outside the team. Empty: Summary.">
+    <f:textbox placeholder="Summary"/>
+  </f:entry>
+  <f:entry title="Jobs" field="jobs" description="The name of the tab: runs, success rate and durations per job. Empty: Jobs.">
+    <f:textbox placeholder="Jobs"/>
+  </f:entry>
+  <f:entry title="Pull requests" field="pullRequests" description="The name of the tab: pull requests and tasks through the flow. Empty: Pull requests.">
+    <f:textbox placeholder="Pull requests"/>
+  </f:entry>
+  <f:entry title="Queue" field="queue" description="The name of the tab: the build queue. Empty: Queue.">
+    <f:textbox placeholder="Queue"/>
+  </f:entry>
+  <f:entry title="Alerts" field="alerts" description="The name of the tab: active and fired alerts. Empty: Alerts.">
+    <f:textbox placeholder="Alerts"/>
+  </f:entry>
+  <f:entry title="Activity" field="activity" description="The name of the tab: what the plugin did (administrators). Empty: Activity.">
+    <f:textbox placeholder="Activity"/>
+  </f:entry>
+  <f:entry title="Order" field="order"
+           description="The tabs left to right, comma-separated: lifecycle, statistics, summary, jobs, pullRequests, queue, alerts, activity. The ones not named follow in that order. Empty: that order.">
+    <f:textbox placeholder="lifecycle, statistics, summary, jobs, pullRequests, queue, alerts, activity"/>
+  </f:entry>
+</j:jelly>

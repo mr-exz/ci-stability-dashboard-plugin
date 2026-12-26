@@ -1,0 +1,13 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
+  <f:description>Flaky revisions in the last 7 days: a revision that failed and passed on a rerun of the same revision. Only for jobs that record revisions (multibranch).</f:description>
+  <f:entry field="enabled">
+    <f:checkbox title="Enabled" default="true"/>
+  </f:entry>
+  <f:entry title="Warning at (revisions)" field="warning">
+    <f:number default="2" min="0"/>
+  </f:entry>
+  <f:entry title="Critical at (revisions)" field="critical">
+    <f:number default="5" min="0"/>
+  </f:entry>
+</j:jelly>

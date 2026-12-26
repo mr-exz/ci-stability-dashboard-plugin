@@ -1,0 +1,13 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
+  <f:description>The newest chain of a row took longer than the limit from its first run to the last step: a delivered chain by its lead time, one still in progress by the time so far, so a stuck chain alerts before it ends. Failed and stopped chains are skipped. Recovers when a later chain is within it.</f:description>
+  <f:entry field="enabled">
+    <f:checkbox title="Enabled" default="false"/>
+  </f:entry>
+  <f:entry title="Warning over (minutes)" field="warningMinutes">
+    <f:number default="120" min="1"/>
+  </f:entry>
+  <f:entry title="Critical over (minutes)" field="criticalMinutes">
+    <f:number default="240" min="1"/>
+  </f:entry>
+</j:jelly>

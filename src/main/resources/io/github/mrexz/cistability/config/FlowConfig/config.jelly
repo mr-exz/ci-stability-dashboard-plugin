@@ -1,0 +1,20 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
+  <f:entry title="Name" field="name">
+    <f:textbox placeholder="Component to image"/>
+  </f:entry>
+  <f:entry title="Steps" description="In order. A chain starts at a run of the first step and follows the run links to the next steps.">
+    <f:repeatableProperty field="steps" add="Add step" header="Step"/>
+  </f:entry>
+  <f:section title="Alerts">
+    <f:entry title="Lead time"><f:property field="leadTime"/></f:entry>
+  </f:section>
+  <f:advanced title="Pyramid (Lifecycle tab)">
+    <f:entry title="Pyramid" description="How the Lifecycle tab draws a chain of this flow: tiers of boxes, each box some stages of a step's run. Empty: a tier per step, a box per stage.">
+      <f:repeatableProperty field="pyramid" add="Add tier" header="Tier"/>
+    </f:entry>
+  </f:advanced>
+  <f:entry title="Notify" description="Where the alerts of this flow go.">
+    <f:repeatableProperty field="notify" add="Add target" header="Target"/>
+  </f:entry>
+</j:jelly>

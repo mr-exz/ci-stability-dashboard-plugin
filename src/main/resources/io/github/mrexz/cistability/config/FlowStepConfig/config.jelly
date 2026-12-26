@@ -1,0 +1,19 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
+  <f:entry title="Name" field="name">
+    <f:textbox placeholder="Verified"/>
+  </f:entry>
+  <f:entry title="Jobs" field="jobs" description="Regex on the job full name; in the first step a (?&lt;name&gt;…) group gives the row label.">
+    <f:textbox/>
+  </f:entry>
+  <f:entry title="Branches" field="branches" description="Multibranch: regex on the branch name; empty: master|main. Pull requests never take part.">
+    <f:textbox/>
+  </f:entry>
+  <f:entry title="Linked by" field="linkBy"
+           description="How a run of this step is tied to the previous step's run: upstream (started by it), parameter (a parameter holds its URL), changelog (a commit message mentions its URL). Not used by the first step.">
+    <f:textbox default="upstream,parameter,changelog"/>
+  </f:entry>
+  <f:entry>
+    <div align="right"><f:repeatableDeleteButton/></div>
+  </f:entry>
+</j:jelly>
