@@ -76,6 +76,11 @@ class ConfigurationAsCodeTest {
         assertTrue(flows.get(0).leadTime().isEnabled());
         assertEquals(240, flows.get(0).leadTime().getCriticalMinutes());
         assertEquals("ci-notifications", flows.get(0).targets().get(0).getChannel());
+        assertTrue(flows.get(0).passes("UNSTABLE"), "passed: SUCCESS, UNSTABLE");
+        assertTrue(flows.get(0).passes("SUCCESS"));
+        assertFalse(flows.get(0).passes("FAILURE"));
+        assertEquals("failed", flows.get(0).results().meaning("ABORTED"), "failed: FAILURE, ABORTED");
+        assertTrue(flows.get(0).ignores("NOT_BUILT"));
         List<Flow.Tier> pyramid = flows.get(0).pyramid();
         assertEquals(2, pyramid.size());
         Flow.Box prBuild = pyramid.get(0).boxes().get(0);

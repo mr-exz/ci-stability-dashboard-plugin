@@ -33,12 +33,8 @@ final class ReportModel {
 
     private ReportModel() {}
 
-    /** One run of a step, for a row (component). */
-    record Attempt(int step, @NonNull StatsStore.RunRow run) {
-        boolean passed() {
-            return "SUCCESS".equals(run.result());
-        }
-    }
+    /** One run of a step, for a row (component); passed: by the results the flow counts as passed. */
+    record Attempt(int step, @NonNull StatsStore.RunRow run, boolean passed) {}
 
     /** The chains of a window with all their attempts. */
     static final class Slice {
@@ -85,11 +81,14 @@ final class ReportModel {
             @NonNull Map<String, StatsStore.RunRow> runs,
             @NonNull Map<String, List<StatsStore.LinkRow>> incoming) {
         List<Attempt> out = new ArrayList<>();
-        out.add(new Attempt(0, chain.hits().get(0).run()));
+        out.add(new Attempt(0, chain.hits().get(0).run(), chain.hits().get(0).passed()));
         for (int k = 1; k < chain.hits().size(); k++) {
             StatsStore.RunRow prev = chain.hits().get(k - 1).run();
             for (StatsStore.RunRow r : FlowModel.candidates(flow.steps().get(k), prev, runs, incoming)) {
-                out.add(new Attempt(k, r));
+                if (flow.ignores(r.result())) {
+                    continue; // does not count for the flow: not an attempt
+                }
+                out.add(new Attempt(k, r, flow.passes(r.result())));
             }
         }
         return out;
@@ -300,7 +299,7 @@ final class ReportModel {
         Map<String, Integer> order = new HashMap<>();
         Map<String, List<Long>> stageDur = new HashMap<>();
         Map<String, Integer> stageFail = new HashMap<>();
-        Map<String, int[]> stageRuns = new HashMap<>(); // executed, passed
+        Map<String, int[]> stageRuns = new HashMap<>(); // executed, passed, unstable
         Map<String, StatsStore.StageRow> slowest = new HashMap<>();
         Map<String, Integer> reasons = new TreeMap<>();
         int failedRuns = 0;
@@ -311,10 +310,12 @@ final class ReportModel {
                 for (StatsStore.StageRow s : ss) {
                     order.merge(s.name(), s.idx(), Math::min);
                     if (!"NOT_EXECUTED".equals(s.status())) {
-                        int[] c = stageRuns.computeIfAbsent(s.name(), x -> new int[2]);
+                        int[] c = stageRuns.computeIfAbsent(s.name(), x -> new int[3]);
                         c[0]++;
                         if ("SUCCESS".equals(s.status())) {
                             c[1]++;
+                        } else if ("UNSTABLE".equals(s.status())) {
+                            c[2]++;
                         }
                     }
                     if (a.passed() && "SUCCESS".equals(s.status())) {
@@ -358,9 +359,10 @@ final class ReportModel {
                     so.put("max_number", slow.number());
                 }
             }
-            int[] ran = stageRuns.getOrDefault(s, new int[2]);
+            int[] ran = stageRuns.getOrDefault(s, new int[3]);
             so.put("executed", ran[0]);
             so.put("ok", ran[1]);
+            so.put("unstable", ran[2]);
             st.add(so);
         }
         o.put("stages", st);

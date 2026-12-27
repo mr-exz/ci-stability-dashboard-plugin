@@ -183,4 +183,69 @@ class FlowModelTest {
         assertEquals("FAILED", stages.getJSONObject(1).getString("status"));
         assertEquals(2 * MIN, stages.getJSONObject(1).getLong("duration_ms"));
     }
+
+    @Test
+    void anUnstableRunPassesItsStepWhenTheFlowCountsIt() {
+        StatsStore.RunRow c = comp("billing", 1, 300, 20, "SUCCESS");
+        StatsStore.RunRow v = plain("promote-component", 10, 250, 40, "UNSTABLE");
+        StatsStore.RunRow i = image(5, 180, 15, "SUCCESS");
+        link(v, c, "upstream");
+        link(i, v, "changelog");
+
+        FlowModel.Chain strict = chains().get(0);
+        assertEquals("failed", strict.status(), "by default only SUCCESS passes");
+        assertEquals(1, strict.failedStep());
+        assertNull(strict.leadTo(1));
+
+        Flow lenient = new Flow(
+                FLOW.id(),
+                FLOW.title(),
+                FLOW.steps(),
+                FLOW.leadTime(),
+                FLOW.targets(),
+                FLOW.pyramid(),
+                new Flow.Results(Set.of("SUCCESS", "UNSTABLE"), Set.of("ABORTED", "NOT_BUILT")));
+        FlowModel.Chain ch = FlowModel.chains(lenient, runs, links, 0, NOW).get(0);
+        assertEquals("delivered", ch.status(), "the chain goes on past the unstable run");
+        assertTrue(ch.hits().get(1).passed());
+        assertEquals("UNSTABLE", ch.hits().get(1).run().result(), "the result itself is kept, to show it");
+        assertEquals(135 * MIN, ch.leadTo(2));
+        JSONObject hit = FlowModel.compute(runs, links, List.of(lenient), NOW, DashboardModel.Schedule.LAST_7)
+                .getJSONObject(0)
+                .getJSONArray("chains")
+                .getJSONObject(0)
+                .getJSONArray("hits")
+                .getJSONObject(1);
+        assertTrue(hit.getBoolean("passed"));
+    }
+
+    @Test
+    void anAbortedRunDoesNotCountUnlessTheFlowSaysItFailed() {
+        StatsStore.RunRow c = comp("billing", 1, 300, 20, "SUCCESS");
+        link(plain("promote-component", 10, 250, 5, "ABORTED"), c, "upstream"); // cancelled...
+        StatsStore.RunRow again = plain("promote-component", 11, 240, 40, "SUCCESS"); // ...and started again
+        link(again, c, "upstream");
+        comp("auth", 1, 200, 20, "ABORTED"); // a cancelled first-step run
+
+        List<FlowModel.Chain> chains = chains();
+        assertEquals(1, chains.size(), "the aborted first-step run starts no chain");
+        assertEquals(11, chains.get(0).hits().get(1).run().number(), "the aborted try is not the step's run");
+        assertEquals("ignored", FLOW.results().meaning("ABORTED"));
+        assertEquals("failed", FLOW.results().meaning("UNSTABLE"));
+        JSONObject results = FlowModel.compute(runs, links, List.of(FLOW), NOW, DashboardModel.Schedule.LAST_7)
+                .getJSONObject(0)
+                .getJSONObject("results");
+        assertEquals("passed", results.getString("SUCCESS"));
+        assertEquals("ignored", results.getString("NOT_BUILT"));
+
+        Flow strict = new Flow(
+                FLOW.id(),
+                FLOW.title(),
+                FLOW.steps(),
+                FLOW.leadTime(),
+                FLOW.targets(),
+                FLOW.pyramid(),
+                new Flow.Results(Set.of("SUCCESS"), Set.of()));
+        assertEquals(2, FlowModel.chains(strict, runs, links, 0, NOW).size(), "ABORTED as failed: a failed chain");
+    }
 }

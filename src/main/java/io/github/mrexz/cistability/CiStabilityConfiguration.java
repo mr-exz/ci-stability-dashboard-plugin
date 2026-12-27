@@ -303,7 +303,8 @@ public class CiStabilityConfiguration extends GlobalConfiguration {
                         steps,
                         fc.getLeadTime(),
                         List.copyOf(fc.getNotify()),
-                        buildPyramid(fc, steps)));
+                        buildPyramid(fc, steps),
+                        fc.results()));
             } catch (PatternSyntaxException e) {
                 LOGGER.log(Level.WARNING, "CI stability: flow ''{0}'' skipped, bad regex: {1}", new Object[] {
                     fc.getName(), e.getMessage()

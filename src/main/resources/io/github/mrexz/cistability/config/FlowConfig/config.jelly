@@ -6,6 +6,20 @@
   <f:entry title="Steps" description="In order. A chain starts at a run of the first step and follows the run links to the next steps.">
     <f:repeatableProperty field="steps" add="Add step" header="Step"/>
   </f:entry>
+  <f:advanced title="What a run's result means">
+    <f:entry title="Passed" field="passed"
+             description="Results with which a run passes its step, comma-separated: the chain goes on and the change can be delivered. E.g. SUCCESS, UNSTABLE when an unstable build still delivers. Empty: SUCCESS (it always passes).">
+      <f:textbox placeholder="SUCCESS"/>
+    </f:entry>
+    <f:entry title="Failed" field="failed"
+             description="Results with which a run fails its step: the change is not delivered. Empty: UNSTABLE, FAILURE.">
+      <f:textbox placeholder="UNSTABLE, FAILURE"/>
+    </f:entry>
+    <f:entry title="Not counted" field="ignored"
+             description="Results with which a run does not count for the flow, as if it had not run (a cancelled build is not a failed delivery). Empty: ABORTED, NOT_BUILT. The results are SUCCESS, UNSTABLE, FAILURE, NOT_BUILT, ABORTED; one named in several fields: Passed wins, then Failed.">
+      <f:textbox placeholder="ABORTED, NOT_BUILT"/>
+    </f:entry>
+  </f:advanced>
   <f:section title="Alerts">
     <f:entry title="Lead time"><f:property field="leadTime"/></f:entry>
   </f:section>

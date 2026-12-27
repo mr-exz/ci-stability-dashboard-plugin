@@ -23,10 +23,30 @@
 
   var STATUS = {
     delivered: { text: "Success", cls: "ok", icon: "✓" },
+    unstable: { text: "Unstable", cls: "warn", icon: "!" }, // delivered, with a run that did not end in SUCCESS
     failed: { text: "Failed", cls: "fail", icon: "✕" },
     waiting: { text: "Running", cls: "run", icon: "↻" },
     stopped: { text: "Stopped", cls: "stop", icon: "■" },
   };
+
+  /** How a build's result or a stage's status is drawn: ok, warn (unstable), abort, run, none (did not run), fail. */
+  function stateOf(result) {
+    return result === "SUCCESS" ? "ok" : result === "UNSTABLE" ? "warn" : result === "ABORTED" ? "abort"
+      : result === "NOT_EXECUTED" || result === "NOT_BUILT" ? "none"
+      : result === "IN_PROGRESS" || result === "PAUSED_PENDING_INPUT" || result === "QUEUED" ? "run" : "fail";
+  }
+  /** Several states as one, the worst first: a tier of its boxes, a box of its stages. */
+  function worst(states) {
+    var order = ["fail", "warn", "abort", "run", "ok"];
+    for (var i = 0; i < order.length; i++) if (states.indexOf(order[i]) >= 0) return order[i];
+    return "none";
+  }
+  /** The status a process is listed with: the chain's, and "unstable" for a delivered one with a run that is not SUCCESS. */
+  function statusKey(p) {
+    var c = p.chain;
+    if (c.status === "delivered" && c.hits.some(function (h) { return h.result !== "SUCCESS"; })) return "unstable";
+    return c.status;
+  }
 
   function runUrl(root, job, number) {
     return root + "/job/" + job.split("/").map(encodeURIComponent).join("/job/") + "/" + number + "/";
@@ -91,12 +111,11 @@
     return p.flow.steps.map(function (name, k) {
       var hit = c.hits[k] || null;
       var stats = stageStats(model, p.flow.id, k);
-      var st = hit ? (hit.result === "SUCCESS" ? "ok" : "fail") : (c.status === "waiting" && k === c.hits.length ? "run" : "none");
+      var st = hit ? stateOf(hit.result) : (c.status === "waiting" && k === c.hits.length ? "run" : "none");
       var stages;
       if (hit && hit.stages && hit.stages.length) {
         stages = hit.stages.map(function (s) {
-          var cls = s.status === "SUCCESS" ? "ok" : s.status === "NOT_EXECUTED" ? "none"
-            : s.status === "IN_PROGRESS" ? "run" : "fail";
+          var cls = stateOf(s.status);
           return { name: s.name, state: cls, status: s.status, ms: s.status === "NOT_EXECUTED" ? null : s.duration_ms, stat: stats[s.name] || null };
         });
       } else {
@@ -108,7 +127,7 @@
 
   /** A stage worth its own box: it failed or runs, or it takes a while (this time, or usually). */
   function isMain(s) {
-    if (s.state === "fail" || s.state === "run") return true;
+    if (s.state !== "ok" && s.state !== "none") return true; // failed, unstable, aborted, running
     var usual = s.stat && s.stat.p90_ms != null ? s.stat.p90_ms : 0;
     return Math.max(s.ms || 0, usual) >= SHORT_MS;
   }
@@ -140,7 +159,7 @@
     return i;
   }
   function stateIcon(st) {
-    return el("span", "cis-h-icon cis-h-icon--" + st, { ok: "✓", fail: "✕", run: "↻", none: "○", skip: "–" }[st]);
+    return el("span", "cis-h-icon cis-h-icon--" + st, { ok: "✓", fail: "✕", warn: "!", abort: "■", run: "↻", none: "○", skip: "–" }[st]);
   }
   function badge(key) {
     var s = STATUS[key] || STATUS.stopped;
@@ -153,11 +172,12 @@
   /** "● Running 3  ● Failed 2  ● Success 41 in 24 h" over the processes started in the last day. */
   function counters(model, all) {
     var since = model.generated_ms - DAY;
-    var n = { waiting: 0, failed: 0, delivered: 0 };
+    var n = { waiting: 0, failed: 0, delivered: 0, unstable: 0 };
     all.forEach(function (p) {
       var s = p.chain.status;
       if (s === "waiting") n.waiting++;
       else if (p.chain.start_ms >= since && n[s] !== undefined) n[s]++;
+      if (s === "delivered" && p.chain.start_ms >= since && statusKey(p) === "unstable") n.unstable++;
     });
     var box = el("div", "cis-h-counters");
     [["waiting", n.waiting], ["failed", n.failed], ["delivered", n.delivered]].forEach(function (x) {
@@ -165,6 +185,14 @@
       item.appendChild(el("b", "cis-h-count cis-h-count--" + STATUS[x[0]].cls, String(x[1])));
       box.appendChild(item);
     });
+    if (n.unstable) {
+      var u = el("span", "cis-h-badge cis-h-badge--warn");
+      u.appendChild(el("span", "cis-h-dot"));
+      u.appendChild(document.createTextNode("of them unstable"));
+      u.appendChild(el("b", "cis-h-count cis-h-count--warn", String(n.unstable)));
+      u.title = "Delivered, with a build that did not end in SUCCESS";
+      box.appendChild(u);
+    }
     box.appendChild(el("span", "cis-muted", "started in the last 24 h (running: now)"));
     return box;
   }
@@ -187,7 +215,7 @@
 
   function matches(p) {
     if (state.row && p.chain.row !== state.row) return false;
-    if (state.status && p.chain.status !== state.status) return false;
+    if (state.status && statusKey(p) !== state.status) return false;
     if (state.author && p.author !== state.author) return false;
     var q = state.query.trim().toLowerCase();
     if (!q) return true;
@@ -244,9 +272,9 @@
       var hit = cur.hit;
       bottom.appendChild(el("span", "cis-h-item__what",
         cur.name + (hit ? " · " + shortJob(hit.job) + " #" + hit.number : " · waiting")));
-      bottom.appendChild(statusIcon(p.chain.status));
+      bottom.appendChild(statusIcon(statusKey(p)));
       item.appendChild(bottom);
-      item.title = STATUS[p.chain.status].text + " · started " + fmtTime(p.chain.start_ms);
+      item.title = STATUS[statusKey(p)].text + " · started " + fmtTime(p.chain.start_ms);
       item.addEventListener("click", function () { state.sel = p.key; state.detail = false; redraw(); });
       list.appendChild(item);
     });
@@ -331,14 +359,12 @@
         }
         var ran = mine.filter(function (x) { return x.state !== "none"; });
         if (!ran.length) return box;
-        box.state = ran.some(function (x) { return x.state === "fail"; }) ? "fail"
-          : ran.some(function (x) { return x.state === "run"; }) ? "run" : "ok";
+        box.state = worst(ran.map(function (x) { return x.state; }));
         box.status = ran.map(function (x) { return x.name + " " + x.status; }).join(", ");
         box.ms = ran.reduce(function (n, x) { return n + (x.ms || 0); }, 0);
         return box;
       });
-      var states = boxes.map(function (b) { return b.state; });
-      var state = states.indexOf("fail") >= 0 ? "fail" : states.indexOf("run") >= 0 ? "run" : states.indexOf("ok") >= 0 ? "ok" : "none";
+      var state = worst(boxes.map(function (b) { return b.state; }));
       // a box that runs beside the others does not add to the tier's time
       var timed = boxes.filter(function (b) { return b.ms != null && !b.parallel; });
       return { no: ti + 1, title: t.title, state: state, planned: t.planned, runs: runs, wait: wait,
@@ -429,7 +455,7 @@
     if (!f) return null;
     var pf = prFacts(model, f);
     var v = pf.v, last = pf.last;
-    var state = !v.builds ? "none" : last.result === "SUCCESS" ? "ok" : "fail";
+    var state = !v.builds ? "none" : stateOf(last.result);
     var tier = el("div", "cis-h-tier cis-h-tier--" + state + " cis-h-tier--pr");
     var th = el("div", "cis-h-tier__head");
     th.appendChild(el("span", "cis-h-tier__no", "PR"));
@@ -462,7 +488,7 @@
     }
     var shownRuns = v.runs.slice(-PR_BUILDS_SHOWN); // the newest: the ones that led to the merge
     shownRuns.forEach(function (r) {
-      var box = stageBox({ name: "Build #" + r.number, state: r.result === "SUCCESS" ? "ok" : r.result === "ABORTED" ? "none" : "fail",
+      var box = stageBox({ name: "Build #" + r.number, state: stateOf(r.result),
         status: r.result, ms: r.duration_ms });
       var a = link("", runUrl(root, r.job, r.number), "cis-h-box__link");
       a.title = r.job + " #" + r.number + " " + r.result + " · " + fmtTime(r.start_ms);
@@ -502,7 +528,8 @@
       (p.feature ? " · PR #" + p.feature.pr.id : "")));
     head.appendChild(titles);
     var legend = el("div", "cis-h-legend");
-    [["ok", "Success"], ["run", "Running / next"], ["fail", "Failed"], ["none", "Not reached"]].forEach(function (x) {
+    [["ok", "Success"], ["warn", "Unstable"], ["fail", "Failed"], ["abort", "Aborted"], ["run", "Running / next"],
+      ["none", "Not reached"]].forEach(function (x) {
       var item = el("span", "cis-h-legend__item");
       item.appendChild(stateIcon(x[0]));
       item.appendChild(document.createTextNode(x[1]));
@@ -511,6 +538,16 @@
     head.appendChild(legend);
     card.appendChild(head);
 
+    // what a build's result means for this flow (its configuration): which ones deliver, which do not count
+    var meaning = p.flow.results;
+    if (meaning) {
+      var by = { passed: [], failed: [], ignored: [] };
+      Object.keys(meaning).forEach(function (r) { (by[meaning[r]] || by.failed).push(r); });
+      var rule = el("p", "cis-muted cis-h-rule", "A build passes its step with " + (by.passed.join(", ") || "–") +
+        "; fails it with " + (by.failed.join(", ") || "–") + "; not counted: " + (by.ignored.join(", ") || "–") + ".");
+      rule.title = "From the flow's configuration (passed, failed, ignored). The colours show the build's own result.";
+      card.appendChild(rule);
+    }
     var before = prTier(model, p, root, opts);
     if (before) {
       card.appendChild(before);
@@ -579,7 +616,9 @@
 
   /** The stage (or box) a failed process stopped at, null when none failed. */
   function failedBox(tiers) {
-    return allBoxes(tiers).filter(function (b) { return b.state === "fail"; })[0] || null;
+    var all = allBoxes(tiers);
+    return all.filter(function (b) { return b.state === "fail"; })[0] ||
+      all.filter(function (b) { return b.state === "warn" || b.state === "abort"; })[0] || null;
   }
 
   /** The right panel: the selected process, where it is, its steps, links, and its stage times. */
@@ -589,13 +628,13 @@
     box.appendChild(el("div", "cis-h-label", "Selected process"));
     box.appendChild(el("div", "cis-h-panel__id", p.id));
     var meta = el("div", "cis-h-panel__meta");
-    meta.appendChild(badge(c.status));
+    meta.appendChild(badge(statusKey(p)));
     meta.appendChild(el("span", "cis-muted", [c.row, p.feature ? "PR #" + p.feature.pr.id : null, p.author || null]
       .filter(Boolean).join(" · ")));
     box.appendChild(meta);
 
     var cur = currentStep(steps, p);
-    var now = el("div", "cis-h-now cis-h-now--" + (STATUS[c.status] || STATUS.stopped).cls);
+    var now = el("div", "cis-h-now cis-h-now--" + (STATUS[statusKey(p)] || STATUS.stopped).cls);
     now.appendChild(el("div", "cis-h-label", c.status === "failed" ? "Failed at" : c.status === "waiting" ? "Current step" : "Last step"));
     var line = el("div", "cis-h-now__line");
     line.appendChild(el("b", null, cur.name));
@@ -604,7 +643,7 @@
     now.appendChild(line);
     if (cur.hit) now.appendChild(el("div", "cis-h-mono cis-muted", cur.hit.job + " #" + cur.hit.number));
     var bad = failedBox(tiers);
-    if (bad) now.appendChild(el("div", "cis-bad", "Stage: " + bad.name));
+    if (bad) now.appendChild(el("div", bad.state === "fail" ? "cis-bad" : "cis-warn", "Stage: " + bad.name + (bad.state === "warn" ? " (unstable)" : bad.state === "abort" ? " (aborted)" : "")));
     box.appendChild(now);
 
     var ci = ciTime(p);
@@ -732,13 +771,14 @@
     var head = el("div", "cis-h-detail__head");
     var titles = el("div");
     var h = el("h2", null, p.id + " ");
-    h.appendChild(badge(c.status));
+    h.appendChild(badge(statusKey(p)));
     titles.appendChild(h);
     var cur = currentStep(steps, p);
     var bad = failedBox(tiers);
     titles.appendChild(el("p", "cis-muted", [c.row, p.feature ? "PR #" + p.feature.pr.id + " " + p.feature.pr.title : null,
       p.author || null, fmtDur(elapsed(model, p)), "started " + fmtTime(c.start_ms),
-      c.status === "failed" ? "failed at " + cur.name + (bad ? ": " + bad.name : "") : null].filter(Boolean).join("  ·  ")));
+      c.status === "failed" ? "failed at " + cur.name + (bad ? ": " + bad.name : "")
+        : bad ? "delivered, " + bad.name + (bad.state === "warn" ? " unstable" : " not clean") : null].filter(Boolean).join("  ·  ")));
     head.appendChild(titles);
     if (p.feature && p.feature.pr.url) {
       var pr = link("Open PR #" + p.feature.pr.id, p.feature.pr.url, "jenkins-button");
@@ -755,7 +795,7 @@
     var all = allBoxes(tiers);
     var doneCount = all.filter(function (s) { return s.state === "ok"; }).length;
     left.appendChild(el("p", "cis-muted cis-card__sub", (doneCount < 10 ? "0" : "") + doneCount + " / " +
-      (all.length < 10 ? "0" : "") + all.length + (bad ? " · stopped at " + bad.name : "") +
+      (all.length < 10 ? "0" : "") + all.length + (bad ? (c.status === "failed" ? " · stopped at " : " · not clean: ") + bad.name : "") +
       (configured ? "" : " · short stages are left out")));
     var n = 0;
     function tile(x) {

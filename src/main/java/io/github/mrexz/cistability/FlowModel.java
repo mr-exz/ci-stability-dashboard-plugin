@@ -34,8 +34,8 @@ final class FlowModel {
 
     private FlowModel() {}
 
-    /** One step of a chain: the run taken for it. */
-    record Hit(@NonNull StatsStore.RunRow run, long waitMs) {
+    /** One step of a chain: the run taken for it, and whether its result counts as passed in the flow. */
+    record Hit(@NonNull StatsStore.RunRow run, long waitMs, boolean passed) {
         long endMs() {
             return run.startedMs() + run.durationMs();
         }
@@ -51,10 +51,10 @@ final class FlowModel {
             return hits.get(0).run().startedMs();
         }
 
-        /** Lead time to step k, when step k succeeded. */
+        /** Lead time to step k, when step k passed. */
         @CheckForNull
         Long leadTo(int k) {
-            if (k >= hits.size() || !"SUCCESS".equals(hits.get(k).run().result())) {
+            if (k >= hits.size() || !hits.get(k).passed()) {
                 return null;
             }
             return hits.get(k).endMs() - startMs();
@@ -113,22 +113,23 @@ final class FlowModel {
             @NonNull Map<String, List<StatsStore.LinkRow>> incoming,
             long nowMs) {
         List<Hit> hits = new ArrayList<>();
-        hits.add(new Hit(first, 0));
+        hits.add(new Hit(first, 0, flow.passes(first.result())));
         String row = flow.steps().get(0).rowLabel(first.project());
-        if (!"SUCCESS".equals(first.result())) {
+        if (!flow.passes(first.result())) {
             return new Chain(row, first.project(), hits, "failed", 0);
         }
         StatsStore.RunRow cur = first;
         for (int k = 1; k < flow.steps().size(); k++) {
             Flow.Step step = flow.steps().get(k);
-            List<StatsStore.RunRow> cands = candidates(step, cur, runs, incoming);
+            List<StatsStore.RunRow> cands = new ArrayList<>(candidates(step, cur, runs, incoming));
+            cands.removeIf(r -> flow.ignores(r.result())); // as if they had not run
             long prevEnd = cur.startedMs() + cur.durationMs();
             if (cands.isEmpty()) {
                 String status = nowMs - prevEnd > STOPPED_AFTER ? "stopped" : "waiting";
                 return new Chain(row, first.project(), hits, status, -1);
             }
             StatsStore.RunRow ok = cands.stream()
-                    .filter(r -> "SUCCESS".equals(r.result()))
+                    .filter(r -> flow.passes(r.result()))
                     .min(Comparator.comparingLong(r -> r.startedMs() + r.durationMs()))
                     .orElse(null);
             StatsStore.RunRow taken = ok != null
@@ -136,7 +137,7 @@ final class FlowModel {
                     : cands.stream()
                             .max(Comparator.comparingLong(StatsStore.RunRow::startedMs))
                             .orElseThrow();
-            hits.add(new Hit(taken, Math.max(0, taken.startedMs() - prevEnd)));
+            hits.add(new Hit(taken, Math.max(0, taken.startedMs() - prevEnd), ok != null));
             if (ok == null) {
                 return new Chain(row, first.project(), hits, "failed", k);
             }
@@ -194,7 +195,8 @@ final class FlowModel {
         Flow.Step first = flow.steps().get(0);
         long from = Math.max(since, measuredFrom(flow, byKey, incoming));
         for (StatsStore.RunRow r : runs) {
-            if (r.startedMs() >= from && first.takes(r)) {
+            // a first-step run that does not count (e.g. aborted) starts no chain
+            if (r.startedMs() >= from && first.takes(r) && !flow.ignores(r.result())) {
                 out.add(follow(flow, r, byKey, incoming, nowMs));
             }
         }
@@ -369,6 +371,9 @@ final class FlowModel {
             JSONArray steps = new JSONArray();
             flow.steps().forEach(s -> steps.add(s.name()));
             fj.put("steps", steps);
+            JSONObject results = new JSONObject(); // what each run result means for a chain of this flow
+            Flow.Results.ALL.forEach(r -> results.put(r, flow.results().meaning(r)));
+            fj.put("results", results);
             if (!flow.pyramid().isEmpty()) {
                 fj.put("pyramid", pyramidJson(flow));
             }
@@ -482,6 +487,7 @@ final class FlowModel {
                             ? JSONNull.getInstance()
                             : h.run().revision());
             ho.put("result", h.run().result());
+            ho.put("passed", h.passed()); // by the flow's "passed" results: an unstable run may count
             ho.put("start_ms", h.run().startedMs());
             ho.put("duration_ms", h.run().durationMs());
             ho.put("wait_ms", h.waitMs());

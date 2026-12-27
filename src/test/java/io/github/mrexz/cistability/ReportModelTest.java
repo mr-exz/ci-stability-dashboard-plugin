@@ -128,6 +128,7 @@ class ReportModelTest {
         assertEquals(1, st.getJSONObject(1).getInt("failed"));
         JSONObject stand = st.getJSONObject(1);
         assertEquals(2, stand.getInt("executed"), "ran in both promotions");
+        assertEquals(0, stand.getInt("unstable"));
         assertEquals(1, stand.getInt("ok"));
         assertEquals(1, stand.getInt("n"), "times: only the stage of the run that passed");
         assertEquals(MIN, stand.getLong("p90_ms"));

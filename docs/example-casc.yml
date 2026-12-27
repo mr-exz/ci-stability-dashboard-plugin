@@ -123,6 +123,9 @@ unclassified:
             jobs: "image-build"
             branches: "master"
             linkBy: "changelog"
+        passed: "SUCCESS, UNSTABLE"                        # optional: what a run's result means; here an unstable run still passes
+        failed: "FAILURE, ABORTED"                         # (defaults: passed SUCCESS; failed UNSTABLE, FAILURE;
+        ignored: "NOT_BUILT"                               #  ignored, as if it had not run: ABORTED, NOT_BUILT)
         pyramid:                                           # optional: the History tab's pyramid; without it a tier per step
           - title: "Component build"
             boxes:

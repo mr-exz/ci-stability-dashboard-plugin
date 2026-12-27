@@ -5,6 +5,21 @@ Changes go under it; a new version is a new section on top. When it reaches main
 [GitHub Releases](https://github.com/mr-exz/ci-stability-dashboard-plugin/releases) with that section as the
 notes. Versions 2 to 17 were `<commit count>.v<commit hash>`; 18.0.0 is newer than all of them.
 
+## 18.8.0 (2026-12-27)
+
+- **What a run's result means is set per flow** (`passed`, `failed`, `ignored`; System form *What a run's result
+  means*). Defaults: SUCCESS passes; UNSTABLE and FAILURE fail; ABORTED and NOT_BUILT do not count. With
+  `passed: "SUCCESS, UNSTABLE"` an unstable build still delivers its change.
+  - **Changed**: an aborted or not built run no longer fails a chain. Such a first-step run starts no chain, and
+    such a run of a later step is passed over (the chain waits for, or takes, another run). Delivery rates of
+    flows with cancelled builds go up; `failed: "UNSTABLE, FAILURE, ABORTED, NOT_BUILT"` gives the old counting.
+- **Lifecycle**: a build and a stage are drawn by their own result: *unstable* orange, *aborted* grey, next to
+  passed and failed (they were all red). A delivered change with a build that is not SUCCESS is listed as
+  *Unstable* (a status of its own in the filter and the counters). The line under the heading says what the
+  results mean for the flow.
+- **Statistics**, *Reliability by stage*: unstable executions are an orange part of the bar.
+- `stats.json`: a flow has `results`; a run of a chain has `passed`; a report stage has `unstable`.
+
 ## 18.7.0 (2026-12-26)
 
 - **Lifecycle tab** (with delivery flows): the recent chains of the flows as a list of processes (filters by

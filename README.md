@@ -181,6 +181,29 @@ successful end; per step it splits into *wait* (queue, approvals) and *run*. A c
 step, in progress, or stopped (nothing went on for a day). Chains are counted from the first one that ever got
 linked, so history from before the later jobs existed is not reported as stopped.
 
+### What a run's result means
+
+A run ends with SUCCESS, UNSTABLE, FAILURE, NOT_BUILT or ABORTED. For a chain each of them means one of three
+things, per flow:
+
+| Meaning | The run… | Default |
+|---|---|---|
+| `passed` | passes its step: the chain goes on, the change can be delivered | SUCCESS |
+| `failed` | fails its step: the change is not delivered | UNSTABLE, FAILURE |
+| `ignored` | does not count, as if it had not run (a cancelled build is not a failed delivery) | ABORTED, NOT_BUILT |
+
+```yaml
+    flows:
+      - name: "Component to image"
+        passed: "SUCCESS, UNSTABLE"     # an unstable build still delivers
+        failed: "FAILURE, ABORTED"      # here a cancelled build counts as failed
+        ignored: "NOT_BUILT"
+```
+
+A result that is not named keeps its default; SUCCESS always passes; one named twice: `passed` wins, then
+`failed`. The Lifecycle tab draws a build by its own result whatever it means: green passed, orange unstable, red
+failed, grey aborted; a delivered change with an unstable build is listed as *Unstable*.
+
 ### Pyramid
 
 The **Lifecycle** tab draws a chain as a pyramid. Without configuration: a tier per step, a box per stage of the

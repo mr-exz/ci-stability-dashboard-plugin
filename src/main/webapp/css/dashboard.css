@@ -1700,3 +1700,48 @@ a.cis-dist__dot:focus-visible {
 .cis-h-times__row--main {
   font-weight: 600;
 }
+
+/* unstable (orange) and aborted (grey): between passed and failed */
+.cis-h {
+  --cis-warn: var(--warning-color, #fe820a);
+}
+.cis-h-icon--warn { color: var(--cis-warn); font-weight: 800; }
+.cis-h-icon--abort { color: var(--cis-none); }
+.cis-h-side .cis-h-icon--warn { color: #ffb44a; }
+.cis-h-badge--warn .cis-h-dot { color: var(--cis-warn); }
+.cis-h-count--warn { background: var(--cis-warn); }
+.cis-h-box--warn {
+  border-color: var(--cis-warn);
+  background: color-mix(in srgb, var(--cis-warn) 11%, transparent);
+}
+.cis-h-box--abort {
+  border-color: var(--cis-none);
+  background: color-mix(in srgb, var(--cis-none) 9%, transparent);
+}
+.cis-h-join--warn { border-left-color: var(--cis-warn); }
+.cis-h-join--abort { border-left-color: var(--cis-none); }
+.cis-h-now--warn {
+  border-color: var(--cis-warn);
+  background: color-mix(in srgb, var(--cis-warn) 9%, transparent);
+}
+.cis-h-cmp__fill--warn { background: var(--cis-warn); }
+.cis-h-cmp__fill--abort { background: var(--cis-none); }
+.cis-h-tile--warn {
+  border-color: var(--cis-warn);
+  background: color-mix(in srgb, var(--cis-warn) 9%, transparent);
+}
+.cis-h-tile--abort {
+  border-color: var(--cis-none);
+}
+.cis-report__bar--split {
+  display: flex;
+}
+.cis-report__bar i.cis-report__fill--warn {
+  background: var(--warning-color, #fe820a);
+  border-radius: 0;
+}
+
+.cis-h-rule {
+  margin: -0.4rem 0 0.8rem;
+  font-size: 0.78rem;
+}

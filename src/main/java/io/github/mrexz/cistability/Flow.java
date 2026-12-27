@@ -14,6 +14,7 @@ import java.util.regex.Pattern;
  *
  * @param leadTime the lead time alert of the flow
  * @param targets where the flow's alerts go
+ * @param results what each run result means for a chain: passed, ignored or failed
  * @param pyramid how the History tab draws a chain of the flow; empty: a tier per step, a box per stage
  */
 public record Flow(
@@ -22,7 +23,52 @@ public record Flow(
         @NonNull List<Step> steps,
         @NonNull LeadTimeRule leadTime,
         @NonNull List<NotifyTarget> targets,
-        @NonNull List<Tier> pyramid) {
+        @NonNull List<Tier> pyramid,
+        @NonNull Results results) {
+
+    /**
+     * What a run's result means for a chain of the flow: with a result in {@code passed} the run passes its step
+     * (the chain goes on, the change can be delivered); with one in {@code ignored} the run does not count at
+     * all (as if it had not run: a cancelled build is not a failed delivery); with any other it failed its step.
+     */
+    public record Results(
+            @NonNull Set<String> passed, @NonNull Set<String> ignored) {
+
+        /** The results a run can end with (hudson.model.Result). */
+        public static final List<String> ALL = List.of("SUCCESS", "UNSTABLE", "FAILURE", "NOT_BUILT", "ABORTED");
+
+        /** Only SUCCESS passes; an aborted or not built run does not count; unstable and failed runs fail. */
+        public static final Results DEFAULT = new Results(Set.of("SUCCESS"), Set.of("ABORTED", "NOT_BUILT"));
+
+        /** {@code passed}, {@code ignored} or {@code failed}. */
+        @NonNull
+        public String meaning(@CheckForNull String result) {
+            return result != null && passed.contains(result)
+                    ? "passed"
+                    : result != null && ignored.contains(result) ? "ignored" : "failed";
+        }
+    }
+
+    /** A flow with the default meaning of the results. */
+    public Flow(
+            @NonNull String id,
+            @NonNull String title,
+            @NonNull List<Step> steps,
+            @NonNull LeadTimeRule leadTime,
+            @NonNull List<NotifyTarget> targets,
+            @NonNull List<Tier> pyramid) {
+        this(id, title, steps, leadTime, targets, pyramid, Results.DEFAULT);
+    }
+
+    /** Whether a run with this result passed its step: the chain goes on to the next one. */
+    public boolean passes(@CheckForNull String result) {
+        return "passed".equals(results.meaning(result));
+    }
+
+    /** Whether a run with this result does not count for the flow (e.g. a cancelled build). */
+    public boolean ignores(@CheckForNull String result) {
+        return "ignored".equals(results.meaning(result));
+    }
 
     /** A flow without alerts (tests). */
     public Flow(@NonNull String id, @NonNull String title, @NonNull List<Step> steps) {

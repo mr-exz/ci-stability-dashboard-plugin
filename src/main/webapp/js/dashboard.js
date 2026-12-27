@@ -1649,14 +1649,22 @@
       if (r.steps.length > 1) part.appendChild(el("h4", null, g.name));
       g.stages.forEach(function (st) {
         var rate = st.ok / st.executed;
+        var unstable = st.unstable || 0;
         var row = el("div", "cis-report__bar-row");
         row.title = st.name + ": passed " + st.ok + " of " + st.executed + " executions" +
+          (unstable ? ", " + unstable + " unstable" : "") +
           (st.failed ? " · the first stage to fail in " + st.failed + " runs" : "");
         row.appendChild(el("span", null, st.name));
-        var bar = el("div", "cis-report__bar" + (st.ok < st.executed ? " cis-report__bar--failed" : ""));
+        // green: passed; orange: unstable; the rest of the bar (red): failed or aborted
+        var bar = el("div", "cis-report__bar cis-report__bar--split" + (st.ok + unstable < st.executed ? " cis-report__bar--failed" : ""));
         var fill = el("i", "cis-report__fill--ok");
         fill.style.width = rate * 100 + "%";
         bar.appendChild(fill);
+        if (unstable) {
+          var warnFill = el("i", "cis-report__fill--warn");
+          warnFill.style.width = (unstable / st.executed) * 100 + "%";
+          bar.appendChild(warnFill);
+        }
         row.appendChild(bar);
         row.appendChild(el("span", "cis-report__num" + (rate < r.pass_warning ? " cis-bad" : ""), pctOf(rate)));
         part.appendChild(row);
@@ -1664,7 +1672,7 @@
       box.appendChild(part);
     });
     box.appendChild(el("p", "cis-muted cis-note",
-      "Green: executions of the stage that passed; red: failed, unstable or aborted. A stage that did not run " +
+      "Green: executions of the stage that passed; orange: unstable; red: failed or aborted. A stage that did not run " +
       "(an earlier one failed) is not counted. Hover a row for the counts."));
     return box;
   }
