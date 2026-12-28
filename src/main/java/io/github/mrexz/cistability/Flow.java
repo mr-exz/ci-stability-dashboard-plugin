@@ -16,6 +16,8 @@ import java.util.regex.Pattern;
  * @param targets where the flow's alerts go
  * @param results what each run result means for a chain: passed, ignored or failed
  * @param pyramid how the History tab draws a chain of the flow; empty: a tier per step, a box per stage
+ * @param pullRequestTitle the title of the tier of a chain's pull request (its own builds, before the first
+ *     step) in the Lifecycle tab; null: "Pull request validation"
  */
 public record Flow(
         @NonNull String id,
@@ -24,7 +26,20 @@ public record Flow(
         @NonNull LeadTimeRule leadTime,
         @NonNull List<NotifyTarget> targets,
         @NonNull List<Tier> pyramid,
-        @NonNull Results results) {
+        @NonNull Results results,
+        @CheckForNull String pullRequestTitle) {
+
+    /** A flow whose pull request tier has the default title. */
+    public Flow(
+            @NonNull String id,
+            @NonNull String title,
+            @NonNull List<Step> steps,
+            @NonNull LeadTimeRule leadTime,
+            @NonNull List<NotifyTarget> targets,
+            @NonNull List<Tier> pyramid,
+            @NonNull Results results) {
+        this(id, title, steps, leadTime, targets, pyramid, results, null);
+    }
 
     /**
      * What a run's result means for a chain of the flow: with a result in {@code passed} the run passes its step
@@ -109,12 +124,24 @@ public record Flow(
     /**
      * @param branches multibranch branches that take part; null: {@link #DEFAULT_MAIN}
      * @param linkBy link kinds that tie a run of this step to the previous step's run
+     * @param waitWarningMs a wait for this step (after the previous one, or in the queue) of this long or more is
+     *     highlighted in the Lifecycle tab; 0: never
      */
     public record Step(
             @NonNull String name,
             @NonNull Pattern jobs,
             @CheckForNull Pattern branches,
-            @NonNull Set<String> linkBy) {
+            @NonNull Set<String> linkBy,
+            long waitWarningMs) {
+
+        /** A step whose waits are never highlighted. */
+        public Step(
+                @NonNull String name,
+                @NonNull Pattern jobs,
+                @CheckForNull Pattern branches,
+                @NonNull Set<String> linkBy) {
+            this(name, jobs, branches, linkBy, 0);
+        }
 
         /** Whether a run of this project / branch is a run of this step. Pull requests never are. */
         boolean takes(@NonNull String project, @CheckForNull String branch, boolean pr) {

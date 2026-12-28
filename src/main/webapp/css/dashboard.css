@@ -1745,3 +1745,301 @@ a.cis-dist__dot:focus-visible {
   margin: -0.4rem 0 0.8rem;
   font-size: 0.78rem;
 }
+
+/* in the Jenkins queue: a waiting process whose next build has not started (purple, next to running) */
+.cis-h {
+  --cis-queue: var(--purple, #8250df);
+}
+.cis-h-icon--queue { color: var(--cis-queue); font-weight: 800; }
+.cis-h-side .cis-h-icon--queue { color: #c4a5ff; }
+.cis-h-badge--queue .cis-h-dot { color: var(--cis-queue); }
+.cis-h-count--queue { background: var(--cis-queue); }
+.cis-h-box--queue {
+  border-color: var(--cis-queue);
+  border-style: dashed;
+  box-shadow: inset 0 -3px 0 var(--cis-queue);
+}
+.cis-h-join--queue { border-left-style: dashed; }
+.cis-h-now--queue {
+  border-color: var(--cis-queue);
+  background: color-mix(in srgb, var(--cis-queue) 8%, transparent);
+}
+.cis-h-tile--queue { border-color: var(--cis-queue); }
+.cis-h-cmp__fill--queue { background: var(--cis-queue); }
+.cis-h-now__run {
+  display: block;
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+.cis-h-now__why {
+  margin-top: 0.2rem;
+  font-size: 0.8rem;
+}
+
+/* the times of a process */
+.cis-h-tier__at {
+  color: var(--text-color-secondary, #666);
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 0.78rem;
+}
+.cis-h-item__at {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: space-between;
+  margin-top: 0.25rem;
+  color: var(--side-muted);
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 0.72rem;
+}
+.cis-h-progress__what {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.5rem;
+  align-items: baseline;
+  min-width: 0;
+}
+.cis-h-progress__at { font-size: 0.75rem; }
+
+/* a wait the flow's step calls long ("Long wait, minutes"): orange, on a tint */
+.cis-h-long,
+.cis-h-long.cis-muted,
+a.cis-h-long {
+  padding: 0.05rem 0.4rem;
+  border-radius: 0.3rem;
+  background: color-mix(in srgb, var(--cis-warn) 16%, transparent);
+  color: var(--cis-warn);
+  font-weight: 700;
+}
+/* the pull request a later step opened in another repository */
+.cis-h-tier__pull { margin-left: 0.5rem; }
+
+/* a pull request's branches (or its title), next to its number */
+.cis-h-branch {
+  display: inline-block;
+  max-width: 28rem;
+  margin-left: 0.4rem;
+  overflow: hidden;
+  color: var(--text-color-secondary, #666);
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 0.78rem;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  white-space: nowrap;
+}
+
+/* the wait between two tiers: in the middle of the pyramid; a long one stands out, and so does its connector */
+.cis-h-join__wait {
+  left: calc(50% - 1.1rem);
+  top: 0.25rem;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.cis-h-join__wait.cis-h-long {
+  top: 0.1rem;
+  padding: 0.15rem 0.7rem;
+  border: 1px solid var(--cis-warn);
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--cis-warn) 18%, var(--background, #fff));
+  color: var(--cis-warn);
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+.cis-h-join.cis-h-join--long { border-left-color: var(--cis-warn); }
+
+/* expected next: the step a process is at, with no build of it queued or running yet (a dotted ring, no fill) */
+.cis-h-icon--next { color: var(--cis-none); font-weight: 800; }
+.cis-h-side .cis-h-icon--next { color: var(--side-muted); }
+.cis-h-badge--next .cis-h-dot { color: var(--cis-run); }
+.cis-h-count--next { background: var(--cis-run); }
+.cis-h-box--next {
+  border-color: var(--cis-none);
+  border-style: dashed;
+}
+.cis-h-join--next { border-left: 2px dashed var(--cis-none); }
+.cis-h-now--next {
+  border-color: var(--cis-none);
+  border-style: dashed;
+}
+.cis-h-tile--next { border-style: dashed; }
+/* running now: a turning ring */
+.cis-h-spin {
+  display: inline-block;
+  width: 0.72em;
+  height: 0.72em;
+  border: 0.16em solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  vertical-align: -0.08em;
+  animation: cis-h-spin 0.9s linear infinite;
+}
+@keyframes cis-h-spin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cis-h-spin { animation-duration: 4s; }
+}
+
+/* --- readability pass: the process as the title, one fact a line, quiet links, drawn icons --- */
+.cis-h-title {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.8rem;
+  align-items: center;
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 1.25rem;
+}
+.cis-h-title a { color: inherit; text-decoration: none; }
+.cis-h-title a:hover { text-decoration: underline; }
+.cis-h-title .cis-h-badge { font-family: var(--font-family-sans, system-ui, sans-serif); font-size: 0.85rem; font-weight: 500; }
+/* the pull requests of the process: a line each, the branches after the number */
+.cis-h-pulls {
+  display: grid;
+  gap: 0.15rem;
+  margin-top: 0.35rem;
+  font-size: 0.85rem;
+}
+.cis-h-pulls__row {
+  display: flex;
+  gap: 0.2rem;
+  align-items: baseline;
+  min-width: 0;
+}
+.cis-h-pulls__row > a,
+.cis-h-pulls__row > span:first-child { flex: none; font-weight: 600; white-space: nowrap; }
+.cis-h-pulls .cis-h-branch,
+.cis-h-tier__sub .cis-h-branch {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: none;
+}
+.cis-h-panel .cis-h-pulls { margin: 0.4rem 0 0.2rem; }
+.cis-h-panel .cis-h-pulls__row { flex-wrap: wrap; }
+.cis-h-panel .cis-h-pulls .cis-h-branch { flex-basis: 100%; margin-left: 0; white-space: normal; overflow-wrap: anywhere; }
+/* a tier's head: the title on the left, its builds and time on the right; under it, the pull request it opened */
+.cis-h-tier__head { align-items: center; margin-bottom: 0.6rem; }
+.cis-h-tier__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1.1rem;
+  align-items: baseline;
+  justify-content: flex-end;
+  margin-left: auto;
+}
+.cis-h-tier__build {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.5rem;
+  align-items: baseline;
+}
+.cis-h-tier__meta .cis-h-tier__run { margin-left: 0; }
+.cis-h-tier__meta > .cis-h-tier__time { font-weight: 700; }
+.cis-h-tier__sub {
+  display: flex;
+  gap: 0.2rem;
+  align-items: baseline;
+  min-width: 0;
+  margin: -0.3rem 0 0.7rem;
+  font-size: 0.82rem;
+}
+.cis-h-tier__sub > a,
+.cis-h-tier__sub > span:first-child { flex: none; font-weight: 600; white-space: nowrap; }
+/* links of the pyramid and the panel: underlined when pointed at, not all the time */
+.cis-h-main a,
+.cis-h-panel a:not(.jenkins-button) { text-decoration: none; }
+.cis-h-main a:hover,
+.cis-h-panel a:not(.jenkins-button):hover { text-decoration: underline; }
+/* the current step: its name, then what it does on a line of its own (a long name does not squeeze it) */
+.cis-h-now__time { margin: 0.1rem 0 0.25rem; font-size: 0.9rem; }
+.cis-h-now__time .cis-h-long { display: inline-block; }
+/* drawn icons: the same size as the characters beside them */
+.cis-h-icon { display: inline-flex; align-items: center; justify-content: center; }
+.cis-h-glass {
+  width: 0.95em;
+  height: 0.95em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.cis-h-ring {
+  display: inline-block;
+  width: 0.72em;
+  height: 0.72em;
+  border: 0.14em dashed currentColor;
+  border-radius: 50%;
+}
+.cis-h-icon--next { color: var(--cis-run); }
+.cis-h-side .cis-h-icon--next { color: #7aa7ff; }
+.cis-h-box--next { border-color: var(--cis-run); }
+
+/* the title's line also carries the flow, the start and the author; the pull requests are a small table under it */
+.cis-h-title .cis-h-sub {
+  font-family: var(--font-family-sans, system-ui, sans-serif);
+  font-size: 0.85rem;
+  font-weight: 400;
+}
+.cis-h-pulls {
+  display: grid;
+  grid-template-columns: max-content max-content minmax(0, max-content) max-content;
+  gap: 0.2rem 0.9rem;
+  justify-content: start;
+  align-items: baseline;
+}
+.cis-h-pulls__row { display: contents; }
+.cis-h-pulls__of {
+  color: var(--text-color-secondary, #666);
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 0.8rem;
+}
+.cis-h-pulls__pr { font-weight: 600; white-space: nowrap; }
+.cis-h-pulls .cis-h-branch { margin-left: 0; }
+.cis-h-pulls__sha {
+  color: var(--text-color-secondary, #666);
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 0.78rem;
+}
+/* the panel is narrow: whose, the pull request and its commit on one line, the branches under them */
+.cis-h-panel .cis-h-pulls { display: block; }
+.cis-h-panel .cis-h-pulls__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.6rem;
+  align-items: baseline;
+  margin-bottom: 0.3rem;
+}
+.cis-h-panel .cis-h-pulls__sha { order: 1; margin-left: auto; }
+.cis-h-panel .cis-h-pulls .cis-h-branch {
+  order: 2;
+  flex: 0 0 100%;
+  max-width: 100%;
+  margin-left: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* the counters: what goes on now | what ended in the last day */
+.cis-h-counters__sep {
+  align-self: stretch;
+  width: 1px;
+  margin: 0 0.2rem;
+  background: var(--cis-line, #d5d8de);
+}
+
+/* the result of a tier's build when it is not SUCCESS: next to its link */
+.cis-h-result {
+  padding: 0.05rem 0.4rem;
+  border-radius: 0.3rem;
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+.cis-h-result--fail { background: var(--cis-fail); color: #fff; }
+.cis-h-result--warn { background: var(--cis-warn); color: #fff; }
+.cis-h-result--abort,
+.cis-h-result--none { background: var(--cis-none); color: #fff; }
+
+/* the one button of the panel: apart from the block above it */
+.cis-h-panel .cis-h-links { margin: 0.9rem 0 0.4rem; }

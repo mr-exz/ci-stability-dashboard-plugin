@@ -949,13 +949,22 @@
       root.appendChild(content.history);
     }
 
-    var page = loadPref("page", pages[0]);
+    // a link names the tab ("#tab=lifecycle"); else the one this browser showed last
+    var linked = C.hashGet().tab;
+    if (linked === "lifecycle") linked = "history";
+    var page = linked && pages.indexOf(linked) >= 0 ? linked : loadPref("page", pages[0]);
     if (pages.indexOf(page) < 0) page = "builds";
     function label(k) {
       return tabLabel[k] + (k === "alerts" && alerts.length ? " (" + alerts.length + ")" : "");
     }
     function show() {
-      tabs(pageBar, pages, page, label, function (v) { page = v; savePref("page", v); show(); });
+      tabs(pageBar, pages, page, label, function (v) {
+        page = v;
+        savePref("page", v);
+        // the address follows the tab, so it can be sent to someone; a process belongs to Lifecycle only
+        C.hashSet({ tab: v === "history" ? "lifecycle" : v, process: v === "history" ? C.hashGet().process : null });
+        show();
+      });
       var alertTab = pageBar.children[pages.indexOf("alerts")];
       if (alertTab && alerts.length) alertTab.classList.add(critical ? "cis-tab--critical" : "cis-tab--warning");
       var logTab = pageBar.children[pages.indexOf("log")];

@@ -73,6 +73,9 @@ class ConfigurationAsCodeTest {
                 List.of("Merged & built", "Verified", "Published"),
                 flows.get(0).steps().stream().map(Flow.Step::name).toList());
         assertEquals(java.util.Set.of("changelog"), flows.get(0).steps().get(2).linkBy());
+        assertEquals("Pull request", flows.get(0).pullRequestTitle());
+        assertEquals(120 * 60_000L, flows.get(0).steps().get(1).waitWarningMs(), "a long wait for the step");
+        assertEquals(0, flows.get(0).steps().get(2).waitWarningMs(), "none unless the step says so");
         assertTrue(flows.get(0).leadTime().isEnabled());
         assertEquals(240, flows.get(0).leadTime().getCriticalMinutes());
         assertEquals("ci-notifications", flows.get(0).targets().get(0).getChannel());

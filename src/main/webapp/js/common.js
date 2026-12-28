@@ -80,6 +80,35 @@
       /* private mode, blocked storage: the choice just is not remembered */
     }
   }
+  /**
+   * What the address says after "#", as "tab=lifecycle&process=api-78": a link to a tab and what is selected in
+   * it. {} when there is nothing, or the "#" names an element of the page.
+   */
+  function hashGet() {
+    var out = {};
+    try {
+      var h = String(window.location.hash || "").replace(/^#/, "");
+      if (h.indexOf("=") < 0) return out;
+      new URLSearchParams(h).forEach(function (v, k) { out[k] = v; });
+    } catch (e) {
+      /* no address to read: nothing is linked to */
+    }
+    return out;
+  }
+  /** Writes values into the address after "#" (null removes one) without a reload or a history entry. */
+  function hashSet(values) {
+    try {
+      var now = hashGet();
+      Object.keys(values).forEach(function (k) {
+        if (values[k] == null || values[k] === "") delete now[k];
+        else now[k] = values[k];
+      });
+      var text = Object.keys(now).map(function (k) { return k + "=" + encodeURIComponent(now[k]); }).join("&");
+      window.history.replaceState(null, "", window.location.pathname + window.location.search + (text ? "#" + text : ""));
+    } catch (e) {
+      /* the address cannot be changed here: the link is just not kept */
+    }
+  }
   // --- annotations: what the statistics mean -------------------------------
 
   /** The terms the pages use, each with the words that name it in a label and one plain explanation. */
@@ -254,6 +283,8 @@
     el: el,
     cssVar: cssVar,
     loadPref: loadPref,
+    hashGet: hashGet,
+    hashSet: hashSet,
     savePref: savePref,
     tabs: tabs,
     explain: explain,

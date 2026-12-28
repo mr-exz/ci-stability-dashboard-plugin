@@ -145,6 +145,55 @@ class RunCollectorTest {
     }
 
     @Test
+    void waitingChainShowsItsQueuedBuild(JenkinsRule j) throws Exception {
+        TestViews.example();
+        FlowStepConfig built = new FlowStepConfig("Built", "app-build");
+        FlowStepConfig deployed = new FlowStepConfig("Deployed", "deploy");
+        deployed.setLinkBy("upstream");
+        FlowConfig flow = new FlowConfig("App to prod");
+        flow.setSteps(List.of(built, deployed));
+        CiStabilityConfiguration.get().setFlows(List.of(flow));
+
+        FreeStyleProject app = j.createFreeStyleProject("app-build");
+        FreeStyleProject deploy = j.createFreeStyleProject("deploy");
+        deploy.addProperty(new ParametersDefinitionProperty(new StringParameterDefinition("VERSION", "")));
+        FreeStyleBuild first = j.buildAndAssertSuccess(app);
+        j.assertBuildStatusSuccess(deploy.scheduleBuild2(
+                0,
+                new Cause.UpstreamCause(first),
+                new ParametersAction(new StringParameterValue("VERSION", "app-1.0.0-1.rpm"))));
+        FreeStyleBuild second = j.buildAndAssertSuccess(app);
+        j.waitUntilNoActivity();
+
+        j.jenkins.doQuietDown(); // nothing starts: the next deploy stays in the queue
+        var queued = deploy.scheduleBuild2(
+                0,
+                new Cause.UpstreamCause(second),
+                new ParametersAction(new StringParameterValue("VERSION", "app-2.0.0-1.rpm")));
+        JSONObject model = CiStabilityAction.get().model(System.currentTimeMillis(), DashboardModel.Schedule.of(null));
+        JSONObject waiting = model.getJSONArray("flows")
+                .getJSONObject(0)
+                .getJSONArray("chains")
+                .getJSONObject(0); // the newest first
+        assertEquals("waiting", waiting.getString("status"));
+        JSONObject live = waiting.getJSONObject("live");
+        assertEquals("queued", live.getString("state"));
+        assertEquals("deploy", live.getString("job"));
+        assertEquals(0, live.getInt("ahead"));
+
+        j.jenkins.doCancelQuietDown();
+        j.assertBuildStatusSuccess(queued);
+        j.waitUntilNoActivity();
+        model = CiStabilityAction.get().model(System.currentTimeMillis(), DashboardModel.Schedule.of(null));
+        JSONObject done = model.getJSONArray("flows")
+                .getJSONObject(0)
+                .getJSONArray("chains")
+                .getJSONObject(0);
+        assertEquals("delivered", done.getString("status"));
+        assertTrue(!done.has("live"), "nothing to wait for");
+    }
+
+    @Test
     void jobsHiddenFromTheUserAreNotShown(JenkinsRule j) throws Exception {
         TestViews.example(); // views come from the configuration
         j.buildAndAssertSuccess(j.createFreeStyleProject("promote-component"));

@@ -24,6 +24,10 @@
     <f:entry title="Lead time"><f:property field="leadTime"/></f:entry>
   </f:section>
   <f:advanced title="Pyramid (Lifecycle tab)">
+    <f:entry title="Pull request tier" field="pullRequestTitle"
+             description="The title of the tier above the first step, with the builds of the chain's pull request. Empty: Pull request validation.">
+      <f:textbox placeholder="Pull request validation"/>
+    </f:entry>
     <f:entry title="Pyramid" description="How the Lifecycle tab draws a chain of this flow: tiers of boxes, each box some stages of a step's run. Empty: a tier per step, a box per stage.">
       <f:repeatableProperty field="pyramid" add="Add tier" header="Tier"/>
     </f:entry>

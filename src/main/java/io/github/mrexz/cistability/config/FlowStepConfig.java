@@ -27,6 +27,7 @@ public class FlowStepConfig extends AbstractDescribableImpl<FlowStepConfig> {
     private final String jobs;
     private String branches;
     private String linkBy = ALL_LINKS;
+    private int waitWarningMinutes;
 
     @DataBoundConstructor
     public FlowStepConfig(String name, String jobs) {
@@ -72,6 +73,19 @@ public class FlowStepConfig extends AbstractDescribableImpl<FlowStepConfig> {
     public void setLinkBy(String linkBy) {
         String v = Util.fixEmptyAndTrim(linkBy);
         this.linkBy = v == null ? ALL_LINKS : v;
+    }
+
+    public int getWaitWarningMinutes() {
+        return waitWarningMinutes;
+    }
+
+    /**
+     * A wait for this step (after the previous step, or in the queue) of this many minutes or more is highlighted
+     * in the Lifecycle tab; 0: never.
+     */
+    @DataBoundSetter
+    public void setWaitWarningMinutes(int waitWarningMinutes) {
+        this.waitWarningMinutes = Math.max(0, waitWarningMinutes);
     }
 
     @NonNull

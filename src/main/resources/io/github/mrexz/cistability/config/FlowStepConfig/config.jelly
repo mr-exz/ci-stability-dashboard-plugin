@@ -13,6 +13,10 @@
            description="How a run of this step is tied to the previous step's run: upstream (started by it), parameter (a parameter holds its URL), changelog (a commit message mentions its URL). Not used by the first step.">
     <f:textbox default="upstream,parameter,changelog"/>
   </f:entry>
+  <f:entry title="Long wait, minutes" field="waitWarningMinutes"
+           description="Optional: a wait for this step (after the previous step ended, or in the Jenkins queue) of this many minutes or more is highlighted in the Lifecycle tab. 0: never. Not used by the first step.">
+    <f:number default="0" min="0"/>
+  </f:entry>
   <f:entry>
     <div align="right"><f:repeatableDeleteButton/></div>
   </f:entry>
