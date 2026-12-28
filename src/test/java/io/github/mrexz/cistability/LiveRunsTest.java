@@ -2,7 +2,6 @@ package io.github.mrexz.cistability;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Instant;
@@ -69,15 +68,7 @@ class LiveRunsTest {
     void waitingChainsGetTheirQueuedOrRunningBuild() {
         StatsStore.RunRow old = comp("events", 1, 600); // delivered to the second step: the flow is measured
         StatsStore.RunRow done = new StatsStore.RunRow(
-                "promote-component",
-                170,
-                "promote-component",
-                null,
-                false,
-                null,
-                NOW - 590 * MIN,
-                10 * MIN,
-                "SUCCESS");
+                "promote-component", 170, "promote-component", null, false, null, NOW - 590 * MIN, 10 * MIN, "SUCCESS");
         runs.add(done);
         links.add(new StatsStore.LinkRow(done.job(), done.number(), old.job(), old.number(), "upstream"));
         StatsStore.RunRow running = comp("s3-gw", 191, 90);

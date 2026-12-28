@@ -161,8 +161,7 @@ final class LiveRuns {
      * Jenkins). Never throws: what cannot be read is left out.
      */
     @NonNull
-    static List<Live> snapshot(
-            @NonNull List<Flow.Step> steps, @NonNull Set<String> knownJobs) {
+    static List<Live> snapshot(@NonNull List<Flow.Step> steps, @NonNull Set<String> knownJobs) {
         List<Live> out = new ArrayList<>();
         if (steps.isEmpty()) {
             return out;
