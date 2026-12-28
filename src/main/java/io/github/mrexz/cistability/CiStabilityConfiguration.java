@@ -285,7 +285,8 @@ public class CiStabilityConfiguration extends GlobalConfiguration {
                             sc.getName() == null ? sc.getJobs() : sc.getName(),
                             Pattern.compile(sc.getJobs()),
                             sc.getBranches() == null ? null : Pattern.compile(sc.getBranches()),
-                            sc.linkKinds()));
+                            sc.linkKinds(),
+                            sc.getWaitWarningMinutes() * 60_000L));
                 }
                 if (steps.isEmpty()) {
                     // one step is enough: with pull requests, a feature goes task -> PR -> merged & built
@@ -304,7 +305,8 @@ public class CiStabilityConfiguration extends GlobalConfiguration {
                         fc.getLeadTime(),
                         List.copyOf(fc.getNotify()),
                         buildPyramid(fc, steps),
-                        fc.results()));
+                        fc.results(),
+                        fc.getPullRequestTitle()));
             } catch (PatternSyntaxException e) {
                 LOGGER.log(Level.WARNING, "CI stability: flow ''{0}'' skipped, bad regex: {1}", new Object[] {
                     fc.getName(), e.getMessage()

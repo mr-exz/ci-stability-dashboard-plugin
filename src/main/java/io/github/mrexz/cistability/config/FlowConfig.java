@@ -33,6 +33,7 @@ public class FlowConfig extends AbstractDescribableImpl<FlowConfig> {
     private List<NotifyTarget> notify = new ArrayList<>();
     private List<PyramidTierConfig> pyramid = new ArrayList<>();
     private String passed;
+    private String pullRequestTitle;
     private String failed;
     private String ignored;
 
@@ -104,6 +105,19 @@ public class FlowConfig extends AbstractDescribableImpl<FlowConfig> {
     @DataBoundSetter
     public void setPyramid(List<PyramidTierConfig> pyramid) {
         this.pyramid = pyramid == null ? new ArrayList<>() : new ArrayList<>(pyramid);
+    }
+
+    public String getPullRequestTitle() {
+        return pullRequestTitle;
+    }
+
+    /**
+     * The title of the tier the Lifecycle tab draws above the flow's first step for a chain's pull request (its
+     * own builds). Empty: "Pull request validation".
+     */
+    @DataBoundSetter
+    public void setPullRequestTitle(String pullRequestTitle) {
+        this.pullRequestTitle = Util.fixEmptyAndTrim(pullRequestTitle);
     }
 
     public String getPassed() {

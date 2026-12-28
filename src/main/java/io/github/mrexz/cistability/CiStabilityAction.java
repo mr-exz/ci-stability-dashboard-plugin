@@ -345,6 +345,15 @@ public class CiStabilityAction implements RootAction {
         JSONArray flows = FlowModel.compute(runs, links, cfg.flows(), nowMs, schedule, features);
         List<StatsStore.StageRow> stages = cfg.flows().isEmpty() ? List.of() : store.allStages();
         FlowModel.attachStages(flows, stages); // the History tab: the stages of each recent chain's runs
+        // what the waiting chains wait for now: their next step's build in the Jenkins queue, or running
+        List<Flow.Step> awaited = LiveRuns.awaited(flows, cfg.flows());
+        if (!awaited.isEmpty()) {
+            java.util.Set<String> jobs = new java.util.HashSet<>();
+            runs.forEach(r -> jobs.add(r.job()));
+            LiveRuns.attach(flows, cfg.flows(), LiveRuns.snapshot(awaited, jobs));
+        }
+        // the pull requests a chain went through after its first step (the image's, a deployment's)
+        ChainPulls.attach(flows, runs, links, features == null ? List.of() : features.pullRequests());
         model.put("flows", flows);
         // the Report tab: the same chains, with every attempt and its first failed stage
         JSONArray report = cfg.flows().isEmpty()

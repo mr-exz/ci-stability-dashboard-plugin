@@ -119,6 +119,7 @@ unclassified:
           - name: "Verified"                               # queued by the component build (build job:, SOURCE_URL)
             jobs: "promote-component"
             linkBy: "upstream,parameter"
+            waitWarningMinutes: 120                        # optional: waiting this long for the step is highlighted in Lifecycle
           - name: "Published"                              # the merged commit says "Verified: <promote run URL>"
             jobs: "image-build"
             branches: "master"
@@ -126,6 +127,7 @@ unclassified:
         passed: "SUCCESS, UNSTABLE"                        # optional: what a run's result means; here an unstable run still passes
         failed: "FAILURE, ABORTED"                         # (defaults: passed SUCCESS; failed UNSTABLE, FAILURE;
         ignored: "NOT_BUILT"                               #  ignored, as if it had not run: ABORTED, NOT_BUILT)
+        pullRequestTitle: "Pull request"                   # optional: the title of the pull request's tier in Lifecycle
         pyramid:                                           # optional: the History tab's pyramid; without it a tier per step
           - title: "Component build"
             boxes:

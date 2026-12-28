@@ -25,7 +25,10 @@
     delivered: { text: "Success", cls: "ok", icon: "✓" },
     unstable: { text: "Unstable", cls: "warn", icon: "!" }, // delivered, with a run that did not end in SUCCESS
     failed: { text: "Failed", cls: "fail", icon: "✕" },
-    waiting: { text: "Running", cls: "run", icon: "↻" },
+    // the three of a process that has not ended; their icons are drawn (drawn()), not characters of a font
+    running: { text: "Running", cls: "run", icon: "" }, // its next build runs now: a turning ring
+    waiting: { text: "Waiting", cls: "next", icon: "" }, // no build of its next step is queued or running yet: a dashed ring
+    queued: { text: "In queue", cls: "queue", icon: "" }, // its next build sits in the Jenkins queue: an hourglass
     stopped: { text: "Stopped", cls: "stop", icon: "■" },
   };
 
@@ -35,15 +38,21 @@
       : result === "NOT_EXECUTED" || result === "NOT_BUILT" ? "none"
       : result === "IN_PROGRESS" || result === "PAUSED_PENDING_INPUT" || result === "QUEUED" ? "run" : "fail";
   }
+  /** The state of the step a process is at and has not passed: its build runs, is queued, or is not there yet. */
+  function isOpen(st) { return st === "run" || st === "queue" || st === "next"; }
   /** Several states as one, the worst first: a tier of its boxes, a box of its stages. */
   function worst(states) {
-    var order = ["fail", "warn", "abort", "run", "ok"];
+    var order = ["fail", "warn", "abort", "run", "queue", "next", "ok"];
     for (var i = 0; i < order.length; i++) if (states.indexOf(order[i]) >= 0) return order[i];
     return "none";
   }
-  /** The status a process is listed with: the chain's, and "unstable" for a delivered one with a run that is not SUCCESS. */
+  /**
+   * The status a process is listed with: the chain's; "unstable" for a delivered one with a run that is not
+   * SUCCESS; for a waiting one "queued" when its next build is in the Jenkins queue, "running" when it runs.
+   */
   function statusKey(p) {
     var c = p.chain;
+    if (c.status === "waiting" && c.live) return c.live.state === "queued" ? "queued" : "running";
     if (c.status === "delivered" && c.hits.some(function (h) { return h.result !== "SUCCESS"; })) return "unstable";
     return c.status;
   }
@@ -62,6 +71,50 @@
     var a = el("a", cls || null, text);
     a.href = href;
     return a;
+  }
+  function jobUrl(root, job) {
+    return root + "/job/" + job.split("/").map(encodeURIComponent).join("/job/") + "/";
+  }
+  /** A link that leaves Jenkins (the pull request in Bitbucket). */
+  function outLink(text, href, cls) {
+    var a = link(text, href, cls);
+    a.target = "_blank";
+    a.rel = "noopener";
+    return a;
+  }
+  var MONTH = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  /** "28 Dec 11:02": a moment short, in the viewer's own time zone (the browser's); the year only when it is not this one. */
+  function fmtClock(ms) {
+    var d = new Date(ms);
+    function pad(n) { return (n < 10 ? "0" : "") + n; }
+    return d.getDate() + " " + MONTH[d.getMonth()] +
+      (d.getFullYear() !== new Date().getFullYear() ? " " + d.getFullYear() : "") +
+      " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
+  /** "UTC+3", "UTC-3:30", "UTC": the zone fmtClock writes in (the browser's, at that moment). */
+  function zoneName(ms) {
+    var off = -new Date(ms).getTimezoneOffset();
+    if (!off) return "UTC";
+    var a = Math.abs(off), m = a % 60;
+    return "UTC" + (off < 0 ? "-" : "+") + Math.floor(a / 60) + (m ? ":" + (m < 10 ? "0" : "") + m : "");
+  }
+  /** A moment as a short clock time, the whole of it on hover. */
+  function clock(ms, cls, what) {
+    var e = el("span", cls || "cis-h-mono", fmtClock(ms));
+    e.title = (what ? what + " " : "") + fmtTime(ms);
+    return e;
+  }
+  /** "in queue 12m · 2 ahead" / "running 12m": what a waiting process waits for (chain.live). */
+  function liveText(model, live) {
+    var t = fmtDur(Math.max(0, model.generated_ms - live.since_ms));
+    if (live.state !== "queued") return "running " + t;
+    return "in queue " + t + (live.ahead ? " · " + live.ahead + " ahead" : "");
+  }
+  function liveTitle(live) {
+    if (live.state !== "queued") return live.job + " #" + live.number + " is running since " + fmtTime(live.since_ms);
+    return live.job + ": in the Jenkins queue since " + fmtTime(live.since_ms) +
+      (live.ahead ? " · " + live.ahead + " queued before it" : " · the next to start") +
+      (live.running ? " · " + live.running + " running now" : "") + (live.why ? "\n" + live.why : "");
   }
 
   // --- the model: processes ----------------------------------------------
@@ -88,13 +141,15 @@
       }
       (flow.chains || []).forEach(function (c) {
         var first = c.hits[0];
+        var build = c.row + " #" + first.number + (first.revision ? " (" + String(first.revision).slice(0, 7) + ")" : "");
         var feature = null;
         c.hits.forEach(function (h) { feature = feature || prOf[h.job + "#" + h.number] || null; });
         out.push({
           key: flow.id + "|" + first.job + "#" + first.number,
-          flow: flow, chain: c, feature: feature,
+          flow: flow, chain: c, feature: feature, pulls: c.pulls || [],
+          slug: c.row + "-" + first.number, // in a link to the process: "#tab=lifecycle&process=api-78"
           author: feature && feature.pr.author ? feature.pr.author : "",
-          id: c.row + " #" + first.number + (first.revision ? " · " + String(first.revision).slice(0, 7) : ""),
+          id: build, // "api #78 (ab12cd3)": the row, the first build's number, its commit
         });
       });
     });
@@ -103,15 +158,17 @@
   }
 
   /**
-   * The steps of a process: for each flow step its run (or none), a state (ok, fail, run: expected next, none:
-   * not reached) and its stages; a step without a run lists the stages its runs usually have.
+   * The steps of a process: for each flow step its run (or none), a state (ok, fail; of the step expected next:
+   * run when its build runs, queue when it is queued, next when there is none yet; none: not reached) and its stages; a step without a run lists the stages its runs usually have.
    */
   function stepsOf(model, p) {
     var c = p.chain;
     return p.flow.steps.map(function (name, k) {
       var hit = c.hits[k] || null;
       var stats = stageStats(model, p.flow.id, k);
-      var st = hit ? stateOf(hit.result) : (c.status === "waiting" && k === c.hits.length ? "run" : "none");
+      var next = !hit && c.status === "waiting" && k === c.hits.length;
+      var live = next && c.live ? c.live : null;
+      var st = hit ? stateOf(hit.result) : next ? (!live ? "next" : live.state === "queued" ? "queue" : "run") : "none";
       var stages;
       if (hit && hit.stages && hit.stages.length) {
         stages = hit.stages.map(function (s) {
@@ -121,7 +178,7 @@
       } else {
         stages = Object.keys(stats).map(function (n) { return { name: n, state: hit ? st : "none", status: null, ms: null, stat: stats[n] }; });
       }
-      return { name: name, index: k, hit: hit, state: st, stages: stages };
+      return { name: name, index: k, hit: hit, state: st, stages: stages, live: live };
     });
   }
 
@@ -136,7 +193,7 @@
   function currentStep(steps, p) {
     var c = p.chain;
     if (c.status === "failed" && c.failed_step >= 0 && steps[c.failed_step]) return steps[c.failed_step];
-    var run = steps.filter(function (s) { return s.state === "run"; })[0];
+    var run = steps.filter(function (s) { return isOpen(s.state); })[0];
     if (run) return run;
     var done = steps.filter(function (s) { return s.hit; });
     return done[done.length - 1] || steps[0];
@@ -152,36 +209,71 @@
 
   // --- pieces --------------------------------------------------------------
 
+  var SVG = "http://www.w3.org/2000/svg";
+  /** An hourglass, drawn: the character is an emoji in one font and an empty box in another. */
+  function hourglass() {
+    var svg = document.createElementNS(SVG, "svg");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("class", "cis-h-glass");
+    svg.setAttribute("aria-hidden", "true");
+    var path = document.createElementNS(SVG, "path");
+    path.setAttribute("d", "M4 1.5h8M4 14.5h8M5 1.5c0 3.5 3 4 3 6.5s-3 3-3 6.5M11 1.5c0 3.5-3 4-3 6.5s3 3 3 6.5");
+    svg.appendChild(path);
+    return svg;
+  }
+  /** The drawn icons: a turning ring (runs now), an hourglass (in the queue), a dashed ring (expected next). */
+  function drawn(i, cls) {
+    if (cls === "run") i.appendChild(el("span", "cis-h-spin"));
+    else if (cls === "queue") i.appendChild(hourglass());
+    else if (cls === "next") i.appendChild(el("span", "cis-h-ring"));
+    return i;
+  }
   function statusIcon(key, big) {
     var s = STATUS[key] || STATUS.stopped;
     var i = el("span", "cis-h-icon cis-h-icon--" + s.cls + (big ? " cis-h-icon--big" : ""), s.icon);
     i.title = s.text;
+    return drawn(i, s.cls);
+  }
+  /** What each icon of a build, a step or a stage means: said on hover, there is no legend to look it up in. */
+  var STATE_TEXT = { ok: "Success", warn: "Unstable", fail: "Failed", abort: "Aborted", run: "Running now",
+    queue: "In queue: its build waits in the Jenkins queue", next: "Expected next: no build of it is queued or running yet",
+    none: "Not reached", skip: "This run has no such stage" };
+  function stateIcon(st) {
+    var i = drawn(el("span", "cis-h-icon cis-h-icon--" + st,
+      { ok: "✓", fail: "✕", warn: "!", abort: "■", run: "", queue: "", next: "", none: "○", skip: "–" }[st]), st);
+    i.title = STATE_TEXT[st] || "";
     return i;
   }
-  function stateIcon(st) {
-    return el("span", "cis-h-icon cis-h-icon--" + st, { ok: "✓", fail: "✕", warn: "!", abort: "■", run: "↻", none: "○", skip: "–" }[st]);
-  }
-  function badge(key) {
+  function badge(key, text) {
     var s = STATUS[key] || STATUS.stopped;
     var b = el("span", "cis-h-badge cis-h-badge--" + s.cls);
     b.appendChild(el("span", "cis-h-dot"));
-    b.appendChild(document.createTextNode(s.text));
+    b.appendChild(document.createTextNode(text || s.text));
     return b;
   }
 
   /** "● Running 3  ● Failed 2  ● Success 41 in 24 h" over the processes started in the last day. */
   function counters(model, all) {
     var since = model.generated_ms - DAY;
-    var n = { waiting: 0, failed: 0, delivered: 0, unstable: 0 };
+    var n = { waiting: 0, failed: 0, delivered: 0, unstable: 0, queued: 0, running: 0 };
     all.forEach(function (p) {
       var s = p.chain.status;
+      if (statusKey(p) === "queued") n.queued++;
+      if (statusKey(p) === "running") n.running++;
       if (s === "waiting") n.waiting++;
       else if (p.chain.start_ms >= since && n[s] !== undefined) n[s]++;
       if (s === "delivered" && p.chain.start_ms >= since && statusKey(p) === "unstable") n.unstable++;
     });
     var box = el("div", "cis-h-counters");
-    [["waiting", n.waiting], ["failed", n.failed], ["delivered", n.delivered]].forEach(function (x) {
+    // now: what runs, what waits in the Jenkins queue, what has no build yet; then what ended in the last day
+    [["running", n.running, "Processes whose next build runs now"],
+      ["queued", n.queued, "Processes whose next build waits in the Jenkins queue"],
+      ["waiting", n.waiting - n.running - n.queued, "Processes with no build of their next step queued or running yet"],
+      ["failed", n.failed, "Failed, of the processes started in the last 24 h"],
+      ["delivered", n.delivered, "Delivered, of the processes started in the last 24 h"]].forEach(function (x, k) {
+      if (k === 3) box.appendChild(el("span", "cis-h-counters__sep"));
       var item = badge(x[0]);
+      item.title = x[2];
       item.appendChild(el("b", "cis-h-count cis-h-count--" + STATUS[x[0]].cls, String(x[1])));
       box.appendChild(item);
     });
@@ -193,7 +285,7 @@
       u.title = "Delivered, with a build that did not end in SUCCESS";
       box.appendChild(u);
     }
-    box.appendChild(el("span", "cis-muted", "started in the last 24 h (running: now)"));
+    box.appendChild(el("span", "cis-muted", "in the last 24 h"));
     return box;
   }
 
@@ -219,10 +311,23 @@
     if (state.author && p.author !== state.author) return false;
     var q = state.query.trim().toLowerCase();
     if (!q) return true;
-    var hay = [p.id, p.author, p.feature ? "#" + p.feature.pr.id + " " + p.feature.pr.title : ""]
+    var pr = p.feature ? p.feature.pr : null;
+    var hay = [p.id, p.author, pr ? "#" + pr.id + " pr-" + pr.id + " pr_" + pr.id + " pr #" + pr.id + " " + pr.title +
+        " " + (pr.from || "") : ""]
       .concat(p.chain.hits.map(function (h) { return h.job + " #" + h.number + " " + (h.revision || ""); }))
+      .concat(p.pulls.map(function (x) {
+        return "#" + x.id + " pr-" + x.id + " pr_" + x.id + " pr #" + x.id + " " + (x.title || "") + " " + (x.from || "");
+      }))
       .join(" ").toLowerCase();
-    return hay.indexOf(q) >= 0;
+    // "1.4.0-12.ab12cd3 + PR_7.9f8e7d6" (an id as a message writes it): any of its parts; a part that is not
+    // found whole is looked up by what it is made of: a commit ("ab12cd3") or a pull request ("PR_7")
+    return q.split(/\s+\+\s+/).some(function (part) {
+      if (!part) return false;
+      if (hay.indexOf(part) >= 0) return true;
+      return part.split(".").some(function (t) {
+        return (/^[0-9a-f]{7,40}$/.test(t) || /^pr[-_ #]?\d+$/.test(t)) && hay.indexOf(t) >= 0;
+      });
+    });
   }
 
   /** The dark list of processes with its filters. */
@@ -252,7 +357,9 @@
 
     var cols = el("div", "cis-h-side__cols");
     cols.appendChild(el("span", null, "Component / build"));
-    cols.appendChild(el("span", null, "Time"));
+    var timeCol = el("span", null, "Time");
+    timeCol.title = "How long the process took (so far, for a running one); under it, when it started (your time, " + zoneName(Date.now()) + "; UTC on hover)";
+    cols.appendChild(timeCol);
     side.appendChild(cols);
 
     var list = el("div", "cis-h-list");
@@ -270,12 +377,25 @@
       who.title = p.author || p.chain.row;
       bottom.appendChild(who);
       var hit = cur.hit;
-      bottom.appendChild(el("span", "cis-h-item__what",
-        cur.name + (hit ? " · " + shortJob(hit.job) + " #" + hit.number : " · waiting")));
+      var live = cur.live;
+      var what = el("span", "cis-h-item__what", cur.name + (hit ? " #" + hit.number
+        : live && live.state === "queued" ? " · in queue" + (live.ahead ? ", " + live.ahead + " ahead" : "")
+        : live ? " · " + shortJob(live.job) + " #" + live.number + " running" : " · waiting"));
+      bottom.appendChild(what);
       bottom.appendChild(statusIcon(statusKey(p)));
       item.appendChild(bottom);
-      item.title = STATUS[statusKey(p)].text + " · started " + fmtTime(p.chain.start_ms);
-      item.addEventListener("click", function () { state.sel = p.key; state.detail = false; redraw(); });
+      // when its first build started (the merge)
+      var at = el("div", "cis-h-item__at");
+      at.appendChild(el("span", null, fmtClock(p.chain.start_ms)));
+      item.appendChild(at);
+      item.title = STATUS[statusKey(p)].text + " · started " + fmtTime(p.chain.start_ms) +
+        (live ? "\n" + liveTitle(live) : "");
+      item.addEventListener("click", function () {
+        state.sel = p.key;
+        state.detail = false;
+        C.hashSet({ tab: "lifecycle", process: p.slug });
+        redraw();
+      });
       list.appendChild(item);
     });
     if (!shown.length) list.appendChild(el("p", "cis-h-side__sub", "Nothing matches."));
@@ -320,7 +440,8 @@
             ms: s.hit ? s.hit.duration_ms : null, stat: null }];
         }
         return { no: k + 1, title: s.name, state: s.state, planned: false, runs: s.hit ? [s.hit] : [],
-          wait: k && s.hit ? s.hit.wait_ms : null, next: s.state === "run", boxes: main,
+          wait: k && s.hit ? s.hit.wait_ms : null, waitStep: k, liveStep: k, steps: [k],
+          next: isOpen(s.state), live: s.live, boxes: main,
           folded: s.stages.filter(function (x) { return !isMain(x); }) };
       });
     }
@@ -329,21 +450,32 @@
     return conf.map(function (t, ti) {
       var runs = [];
       var wait = null;
+      var waitStep = null;
+      var live = null;
+      var liveStep = null;
+      var stepsIn = [];
       var boxes = t.boxes.map(function (b, bi) {
         var s = b.step >= 0 ? steps[b.step] : null;
         var box = { name: b.name, state: "none", status: null, ms: null, parallel: b.parallel, stat: boxStat(model, p.flow.id, ti, bi) };
         if (!s) return box;
+        if (stepsIn.indexOf(b.step) < 0) stepsIn.push(b.step);
         if (b.step !== lastStep) {
-          if (s.hit && b.step > 0 && wait == null) wait = s.hit.wait_ms;
+          if (s.hit && b.step > 0 && wait == null) {
+            wait = s.hit.wait_ms;
+            waitStep = b.step;
+          }
           lastStep = b.step;
         }
         if (!s.hit) {
-          if (s.state === "run" && !nextMarked) {
-            box.state = "run";
+          if (isOpen(s.state) && !nextMarked) {
+            box.state = s.state;
+            live = s.live;
+            liveStep = b.step;
             nextMarked = true;
           }
           return box;
         }
+        box.hit = s.hit;
         if (runs.indexOf(s.hit) < 0) runs.push(s.hit);
         var real = s.stages.filter(function (x) { return x.status != null; });
         if (!b.stages || !real.length) { // the whole run, or a run without stage data
@@ -368,7 +500,8 @@
       // a box that runs beside the others does not add to the tier's time
       var timed = boxes.filter(function (b) { return b.ms != null && !b.parallel; });
       return { no: ti + 1, title: t.title, state: state, planned: t.planned, runs: runs, wait: wait,
-        next: state === "run" && !runs.length, boxes: boxes, folded: [], configured: true,
+        waitStep: waitStep, liveStep: liveStep, steps: stepsIn,
+        next: isOpen(state) && !runs.length, live: live, boxes: boxes, folded: [], configured: true,
         ms: timed.length ? timed.reduce(function (n, b) { return n + b.ms; }, 0) : null };
     });
   }
@@ -388,7 +521,8 @@
     return a;
   }
 
-  function stageBox(s) {
+  /** A box; with href the whole of it is a link (to the build it is a part of). */
+  function stageBox(s, href) {
     var b = el("div", "cis-h-box cis-h-box--" + s.state + (s.parallel ? " cis-h-box--parallel" : ""));
     b.appendChild(stateIcon(s.state));
     b.appendChild(el("span", "cis-h-box__name", s.name));
@@ -397,12 +531,110 @@
     if (s.parallel) t += " · runs beside the boxes before it";
     if (s.ms != null) t += " · " + fmtDur(s.ms);
     if (s.stat && s.stat.median_ms != null) t += " · usually " + fmtDur(s.stat.median_ms) + " (median), p90 " + fmtDur(s.stat.p90_ms);
+    // what the icon means first: the box's link covers the icon, so its own hover text is not reached
+    if (STATE_TEXT[s.state] && s.state !== "skip") t = STATE_TEXT[s.state] + "\n" + t;
     b.title = t;
+    if (href) {
+      var a = link("", href, "cis-h-box__link");
+      a.title = t + "\nOpen the build";
+      a.setAttribute("aria-label", s.name + ": open the build");
+      b.appendChild(a);
+    }
     return b;
   }
 
+  /** What a waiting process waits for, as a link: the build that runs, or the job whose queue it is in. */
+  function liveLink(model, root, live, cls, flow, step) {
+    var a = live.state === "queued"
+      ? link(shortJob(live.job) + " · " + liveText(model, live), jobUrl(root, live.job), cls)
+      : link(shortJob(live.job) + " #" + live.number + " · " + liveText(model, live), runUrl(root, live.job, live.number), cls);
+    a.title = liveTitle(live);
+    if (flow && longQueue(model, flow, step, live)) markLong(a, flow, step);
+    return a;
+  }
+  /** Whether a wait for a step is one its flow calls long (the step's "Long wait, minutes"). */
+  function longWait(flow, step, ms) {
+    var lim = flow.wait_warning_ms && step != null ? flow.wait_warning_ms[step] : null;
+    return lim != null && ms != null && ms >= lim;
+  }
+  /** Whether a build has been in the queue for its step that long. A running build does not wait. */
+  function longQueue(model, flow, step, live) {
+    return !!live && live.state === "queued" && longWait(flow, step, model.generated_ms - live.since_ms);
+  }
+  /** Highlights a long wait, and says on hover what makes it long. */
+  function markLong(e, flow, step) {
+    e.classList.add("cis-h-long");
+    e.title = (e.title ? e.title + "\n" : "") + "A long wait: " + fmtDur(flow.wait_warning_ms[step]) +
+      " or more before “" + flow.steps[step] + "” (the step's “Long wait, minutes”)";
+    return e;
+  }
+  /** "waited 6h 40m" before a step, highlighted when its flow calls that long. */
+  function waitedSpan(flow, step, ms, cls, text) {
+    var e = el("span", cls, text || "waited " + fmtDur(ms));
+    return longWait(flow, step, ms) ? markLong(e, flow, step) : e;
+  }
+  /**
+   * What a pull request is about, next to its number: its branches ("dev/api-1.0.0-78.ab12cd3 → master"), or
+   * its title when the branch is not known. null: neither is known.
+   */
+  function pullAbout(pr) {
+    var text = pr.from ? pr.from + (pr.to ? " → " + pr.to : "") : pr.title;
+    if (!text) return null;
+    var e = el("span", "cis-h-branch", text);
+    e.title = (pr.title || "") + (pr.from ? "\n" + pr.from + " → " + (pr.to || "") : "");
+    return e;
+  }
+  function addAbout(parent, pr) {
+    var e = pullAbout(pr);
+    if (e) parent.appendChild(e);
+  }
+  /**
+   * The pull requests of a process, a row each: whose it is (the component, then the job of a later step's
+   * repository), the pull request, its branches, the commit it was merged with (the one the step's run built).
+   * "api  PR #60 ↗  feature/login → master  ab12cd3". null: it has none.
+   */
+  function pullLines(p) {
+    var rows = [];
+    function commitOf(hit) { return hit && hit.revision ? String(hit.revision).slice(0, 7) : ""; }
+    if (p.feature) {
+      var pr = p.feature.pr;
+      var own = pr.url ? outLink("PR #" + pr.id + " ↗", pr.url) : el("span", null, "PR #" + pr.id);
+      own.title = (pr.title || "") + (pr.url ? "\nOpen the pull request" : "");
+      rows.push([p.chain.row, own, pr, commitOf(p.chain.hits[0])]);
+    }
+    p.pulls.forEach(function (x) {
+      var a = x.url ? outLink("PR #" + x.id + " ↗", x.url) : el("span", null, "PR #" + x.id);
+      a.title = (x.title || pullName(x)) + (x.state ? "\n" + x.state : "") + (x.url ? "\nOpen the pull request" : "");
+      // the run of the process that built the pull request's merge: a run of that project
+      var built = p.chain.hits.filter(function (h, k) { return k > 0 && h.job.indexOf(x.project + "/") === 0; })[0];
+      rows.push([shortJob(x.project), a, x, commitOf(built)]);
+    });
+    if (!rows.length) return null;
+    var box = el("div", "cis-h-pulls");
+    rows.forEach(function (r) {
+      var line = el("div", "cis-h-pulls__row");
+      line.appendChild(el("span", "cis-h-pulls__of", r[0]));
+      r[1].classList.add("cis-h-pulls__pr");
+      line.appendChild(r[1]);
+      line.appendChild(pullAbout(r[2]) || el("span", "cis-h-branch", ""));
+      var sha = el("span", "cis-h-pulls__sha", r[3]);
+      if (r[3]) sha.title = "The commit it was merged with: the one the build of this process built";
+      line.appendChild(sha);
+      box.appendChild(line);
+    });
+    return box;
+  }
+  /** "image-build PR #306": a pull request the process went through after its first step (chain.pulls). */
+  function pullName(x) { return shortJob(x.project) + " PR #" + x.id; }
+  function pullLink(x, cls, arrow) {
+    var e = x.url ? outLink(pullName(x) + (arrow ? " ↗" : ""), x.url, cls) : el("span", cls, pullName(x));
+    e.title = (x.title || pullName(x)) + (x.from ? "\n" + x.from + " → " + (x.to || "") : "") +
+      (x.state ? "\n" + x.state : "") + (x.url ? "\nOpen the pull request" : "");
+    return e;
+  }
+
   /** How many of a pull request's own builds the pyramid draws as boxes. */
-  var PR_BUILDS_SHOWN = 5;
+  var PR_BUILDS_SHOWN = 3;
 
   /** Jenkins' build time of a process: the pull request's own builds and the runs of the flow's steps. */
   function ciTime(p) {
@@ -460,14 +692,23 @@
     var th = el("div", "cis-h-tier__head");
     th.appendChild(el("span", "cis-h-tier__no", "PR"));
     th.appendChild(el("span", "cis-h-tier__sep", "/"));
-    th.appendChild(el("span", "cis-h-tier__name", "Pull request validation"));
+    th.appendChild(el("span", "cis-h-tier__name", p.flow.pr_title || "Pull request validation"));
+    var thMeta = el("span", "cis-h-tier__meta");
     if (last) {
       var a0 = link(shortJob(last.job).split("/").slice(0, 2).join("/") + " · PR-" + f.pr.id + " #" + last.number,
         runUrl(root, last.job, last.number), "cis-h-tier__run");
       a0.title = last.job + " #" + last.number + " " + last.result;
-      th.appendChild(a0);
+      thMeta.appendChild(a0);
+      thMeta.appendChild(clock(last.start_ms, "cis-h-tier__at", "The last build of the pull request started"));
     }
+    th.appendChild(thMeta);
     tier.appendChild(th);
+    var prSub = el("div", "cis-h-tier__sub");
+    var prl = f.pr.url ? outLink("PR #" + f.pr.id + " ↗", f.pr.url) : el("span", null, "PR #" + f.pr.id);
+    prl.title = f.pr.title + (f.pr.url ? "\nOpen the pull request" : "");
+    prSub.appendChild(prl);
+    addAbout(prSub, f.pr);
+    tier.appendChild(prSub);
     // three different times, side by side: one number for all of them would read as "CI takes 10 hours"
     var facts = el("div", "cis-h-facts");
     facts.appendChild(fact("CI speed", pf.speed != null ? fmtDur(pf.speed) : "–",
@@ -518,46 +759,60 @@
     return tier;
   }
 
+  /**
+   * What a build's result means for a flow (its configuration: passed, failed, ignored), for the hover text of a
+   * process's status: why an unstable build still passed its step, why an aborted one does not count.
+   */
+  function resultRule(flow) {
+    var meaning = flow.results;
+    if (!meaning) return "";
+    var by = { passed: [], failed: [], ignored: [] };
+    Object.keys(meaning).forEach(function (r) { (by[meaning[r]] || by.failed).push(r); });
+    return "In this flow a build passes its step with " + (by.passed.join(", ") || "–") +
+      "; fails it with " + (by.failed.join(", ") || "–") + "; not counted: " + (by.ignored.join(", ") || "–") +
+      ".\nThe colours show each build's own result.";
+  }
+
   /** The pyramid: the tiers top to bottom, their boxes left to right, the wait between the tiers. */
   function pyramid(model, p, tiers, root, opts) {
     var card = el("div", "cis-h-main");
     var head = el("div", "cis-h-main__head");
     var titles = el("div");
-    titles.appendChild(el("h2", null, "CI/CD pyramid"));
-    titles.appendChild(el("p", "cis-muted", p.flow.title + " · " + p.id +
-      (p.feature ? " · PR #" + p.feature.pr.id : "")));
+    var first = p.chain.hits[0];
+    var h2 = el("h2", "cis-h-title");
+    h2.appendChild(link(p.id, runUrl(root, first.job, first.number)));
+    var st = badge(statusKey(p));
+    st.title = resultRule(p.flow);
+    h2.appendChild(st);
+    // the flow, when it started and whose it is: on the title's line
+    var sub = el("span", "cis-muted cis-h-sub", p.flow.title + " · started ");
+    sub.appendChild(clock(p.chain.start_ms, "cis-h-mono", "The first build (" + p.flow.steps[0] + ") started"));
+    if (p.author) sub.appendChild(document.createTextNode(" · " + p.author));
+    h2.appendChild(sub);
+    titles.appendChild(h2);
+    var prs = pullLines(p);
+    if (prs) titles.appendChild(prs);
     head.appendChild(titles);
-    var legend = el("div", "cis-h-legend");
-    [["ok", "Success"], ["warn", "Unstable"], ["fail", "Failed"], ["abort", "Aborted"], ["run", "Running / next"],
-      ["none", "Not reached"]].forEach(function (x) {
-      var item = el("span", "cis-h-legend__item");
-      item.appendChild(stateIcon(x[0]));
-      item.appendChild(document.createTextNode(x[1]));
-      legend.appendChild(item);
-    });
-    head.appendChild(legend);
     card.appendChild(head);
 
-    // what a build's result means for this flow (its configuration): which ones deliver, which do not count
-    var meaning = p.flow.results;
-    if (meaning) {
-      var by = { passed: [], failed: [], ignored: [] };
-      Object.keys(meaning).forEach(function (r) { (by[meaning[r]] || by.failed).push(r); });
-      var rule = el("p", "cis-muted cis-h-rule", "A build passes its step with " + (by.passed.join(", ") || "–") +
-        "; fails it with " + (by.failed.join(", ") || "–") + "; not counted: " + (by.ignored.join(", ") || "–") + ".");
-      rule.title = "From the flow's configuration (passed, failed, ignored). The colours show the build's own result.";
-      card.appendChild(rule);
-    }
     var before = prTier(model, p, root, opts);
     if (before) {
       card.appendChild(before);
       card.appendChild(el("div", "cis-h-join cis-h-join--ok"));
     }
+    var pullShown = {};
+    var runShown = {};
     tiers.forEach(function (t, k) {
       if (k) {
         var prev = tiers[k - 1];
         var join = el("div", "cis-h-join cis-h-join--" + (t.planned || !t.runs.length ? "none" : prev.state));
-        if (t.wait != null && t.wait >= 1000) join.appendChild(el("span", "cis-h-join__wait", "waited " + fmtDur(t.wait)));
+        if (t.wait != null && t.wait >= 1000) {
+          var late = longWait(p.flow, t.waitStep, t.wait);
+          // a long wait is what the reader should see first between two tiers: a warning, in the middle
+          join.appendChild(waitedSpan(p.flow, t.waitStep, t.wait, "cis-h-join__wait",
+            late ? "⚠ waited " + fmtDur(t.wait) : null));
+          if (late) join.classList.add("cis-h-join--long");
+        }
         card.appendChild(join);
       }
       var tier = el("div", "cis-h-tier cis-h-tier--" + (t.planned ? "none" : t.state));
@@ -565,25 +820,67 @@
       th.appendChild(el("span", "cis-h-tier__no", (t.no < 10 ? "0" : "") + t.no));
       th.appendChild(el("span", "cis-h-tier__sep", "/"));
       th.appendChild(el("span", "cis-h-tier__name", t.title));
+      var meta = el("span", "cis-h-tier__meta");
       if (t.planned) {
-        th.appendChild(el("span", "cis-h-pill cis-h-pill--planned", "planned"));
+        meta.appendChild(el("span", "cis-h-pill cis-h-pill--planned", "planned"));
       } else if (t.runs.length) {
         t.runs.forEach(function (hit) {
-          th.appendChild(runLink(root, hit, "cis-h-tier__run"));
+          // a build that spans several tiers is named in the first of them: the same link twice reads as two builds
+          var runKey = hit.job + "#" + hit.number;
+          if (runShown[runKey]) return;
+          runShown[runKey] = true;
+          var g = el("span", "cis-h-tier__build");
+          g.appendChild(runLink(root, hit, "cis-h-tier__run"));
+          // a build that did not end in SUCCESS says so here: its stages may all be green (it failed after them)
+          if (hit.result !== "SUCCESS") {
+            var res = el("span", "cis-h-result cis-h-result--" + stateOf(hit.result), hit.result);
+            res.title = "The build ended with " + hit.result + (t.state === "ok" ? "; none of its stages shows it: see its log" : "");
+            g.appendChild(res);
+          }
+          var at = clock(hit.start_ms, "cis-h-tier__at");
+          at.title = "Started " + fmtTime(hit.start_ms) + " · ended " + fmtTime(hit.start_ms + hit.duration_ms);
+          g.appendChild(at);
           // a configured tier is a part of its builds: their whole time would read as the tier's
-          if (!t.configured) th.appendChild(el("span", "cis-h-tier__time", fmtDur(hit.duration_ms)));
+          if (!t.configured) g.appendChild(el("span", "cis-h-tier__time", fmtDur(hit.duration_ms)));
+          meta.appendChild(g);
         });
         if (t.configured && t.ms != null) {
           var sum = el("span", "cis-h-tier__time", fmtDur(t.ms));
           sum.title = "The time of this tier's boxes together (not the ones that run beside the others)";
-          th.appendChild(sum);
+          meta.appendChild(sum);
         }
+      } else if (t.next && t.live) {
+        meta.appendChild(liveLink(model, root, t.live, "cis-h-tier__run", p.flow, t.liveStep));
+      } else if (t.next) {
+        // nothing queued or running for it yet: how long the process has been waiting for this step
+        var lastDone = p.chain.hits[p.chain.hits.length - 1];
+        var idle = Math.max(0, model.generated_ms - lastDone.start_ms - lastDone.duration_ms);
+        var nextStep = t.liveStep != null ? t.liveStep : p.chain.hits.length;
+        var wn = el("span", "cis-h-tier__run cis-muted", "expected next · waiting " + fmtDur(idle));
+        wn.title = "No build of this step is queued or running for it yet";
+        if (longWait(p.flow, nextStep, idle)) markLong(wn, p.flow, nextStep);
+        meta.appendChild(wn);
       } else {
-        th.appendChild(el("span", "cis-h-tier__run cis-muted", t.next ? "expected next" : "not reached"));
+        meta.appendChild(el("span", "cis-h-tier__run cis-muted", "not reached"));
       }
+      th.appendChild(meta);
       tier.appendChild(th);
+      // the pull request this tier's step opened in another repository (the image's): once, in its first tier
+      if (!t.planned) {
+        p.pulls.forEach(function (x) {
+          if (pullShown[x.project + "#" + x.id] || (t.steps || []).indexOf(x.step) < 0) return;
+          pullShown[x.project + "#" + x.id] = true;
+          var ps = el("div", "cis-h-tier__sub");
+          ps.appendChild(pullLink(x, null, true));
+          addAbout(ps, x);
+          tier.appendChild(ps);
+        });
+      }
       var row = el("div", "cis-h-boxes");
-      t.boxes.forEach(function (x) { row.appendChild(stageBox(x)); });
+      t.boxes.forEach(function (x) {
+        var of = x.hit || (t.runs.length === 1 ? t.runs[0] : null); // the build the box is a part of
+        row.appendChild(stageBox(x, of && x.state !== "skip" ? runUrl(root, of.job, of.number) : null));
+      });
       if (t.folded.length) {
         var more = el("div", "cis-h-box cis-h-box--more", "+" + t.folded.length + " short " + (t.folded.length === 1 ? "stage" : "stages"));
         more.title = t.folded.map(function (x) { return x.name + (x.ms != null ? " " + fmtDur(x.ms) : ""); }).join("\n");
@@ -625,23 +922,40 @@
   function panel(model, p, steps, tiers, root, redraw) {
     var c = p.chain;
     var box = el("aside", "cis-h-panel");
-    box.appendChild(el("div", "cis-h-label", "Selected process"));
-    box.appendChild(el("div", "cis-h-panel__id", p.id));
-    var meta = el("div", "cis-h-panel__meta");
-    meta.appendChild(badge(statusKey(p)));
-    meta.appendChild(el("span", "cis-muted", [c.row, p.feature ? "PR #" + p.feature.pr.id : null, p.author || null]
-      .filter(Boolean).join(" · ")));
-    box.appendChild(meta);
-
+    // the name, status, author and pull requests of the process are the title beside this panel: not repeated
     var cur = currentStep(steps, p);
     var now = el("div", "cis-h-now cis-h-now--" + (STATUS[statusKey(p)] || STATUS.stopped).cls);
     now.appendChild(el("div", "cis-h-label", c.status === "failed" ? "Failed at" : c.status === "waiting" ? "Current step" : "Last step"));
     var line = el("div", "cis-h-now__line");
     line.appendChild(el("b", null, cur.name));
     var prevEnd = c.hits.length ? c.hits[c.hits.length - 1].start_ms + c.hits[c.hits.length - 1].duration_ms : c.start_ms;
-    line.appendChild(el("span", "cis-h-mono", cur.hit ? fmtDur(cur.hit.duration_ms) : "waiting " + fmtDur(Math.max(0, model.generated_ms - prevEnd))));
+    var curTime = el("span", "cis-h-mono", cur.hit ? fmtDur(cur.hit.duration_ms)
+      : cur.live ? liveText(model, cur.live) : "waiting " + fmtDur(Math.max(0, model.generated_ms - prevEnd)));
+    if (!cur.hit && (cur.live ? longQueue(model, p.flow, cur.index, cur.live)
+        : c.status === "waiting" && longWait(p.flow, cur.index, model.generated_ms - prevEnd))) {
+      markLong(curTime, p.flow, cur.index);
+    }
     now.appendChild(line);
-    if (cur.hit) now.appendChild(el("div", "cis-h-mono cis-muted", cur.hit.job + " #" + cur.hit.number));
+    var curLine = el("div", "cis-h-now__time");
+    curLine.appendChild(curTime);
+    now.appendChild(curLine);
+    if (cur.hit) {
+      now.appendChild(link(cur.hit.job + " #" + cur.hit.number, runUrl(root, cur.hit.job, cur.hit.number), "cis-h-mono cis-h-now__run"));
+    } else if (cur.live) {
+      var lv = cur.live;
+      var where = lv.state === "queued" ? link(lv.job, jobUrl(root, lv.job), "cis-h-mono cis-h-now__run")
+        : link(lv.job + " #" + lv.number, runUrl(root, lv.job, lv.number), "cis-h-mono cis-h-now__run");
+      where.title = liveTitle(lv);
+      now.appendChild(where);
+      if (lv.state === "queued") {
+        now.appendChild(el("div", "cis-muted cis-h-now__why", (lv.ahead ? lv.ahead + " queued before it" : "The next to start") +
+          (lv.running ? " · " + lv.running + " running now" : "") + (lv.why ? " · " + lv.why : "")));
+      }
+    } else if (c.status === "waiting") {
+      var none = el("div", "cis-muted cis-h-now__why", "No build of this step is queued or running for it yet.");
+      none.title = "Jenkins has no build of this step's jobs, in its queue or in progress, that is linked to the previous step's build";
+      now.appendChild(none);
+    }
     var bad = failedBox(tiers);
     if (bad) now.appendChild(el("div", bad.state === "fail" ? "cis-bad" : "cis-warn", "Stage: " + bad.name + (bad.state === "warn" ? " (unstable)" : bad.state === "abort" ? " (aborted)" : "")));
     box.appendChild(now);
@@ -655,18 +969,11 @@
       if (title) r.title = title;
       times.appendChild(r);
     }
-    if (p.feature) {
-      var pf = prFacts(model, p.feature);
-      timeRow("CI speed (PR build)", pf.speed != null ? fmtDur(pf.speed) : "–", "cis-h-times__row--main",
-        "How long one validation build of the pull request takes: its last build that passed.");
-      timeRow("CI total before merge", pf.total != null ? fmtDur(pf.total) + " · " + pf.v.builds + (pf.v.builds === 1 ? " build" : " builds") : "–",
-        null, "Every build of the pull request together, failed and repeated ones included.");
-      timeRow("CI after merge (the flow)", fmtDur(ci.chain), null, "The build time of the runs of the flow's steps; waits between them are not counted.");
-      timeRow("Pull request open (Bitbucket)", fmtDur(pf.open) + (pf.stillOpen ? " so far" : ""), "cis-muted",
-        "From the pull request's opening to its merge: " + (prTimeText(p.feature) || "no phases") + ". Not CI time.");
-    } else {
-      timeRow("CI time (the flow)", fmtDur(ci.chain), "cis-h-times__row--main", "The build time of the runs of the flow's steps; waits between them are not counted.");
-    }
+    // the pull request's own times (CI speed, total, open) are in its tier of the pyramid
+    timeRow("Build time after the merge", fmtDur(ci.chain), "cis-h-times__row--main",
+      "The build time of the runs of the flow's steps together; the waits between them are not counted.");
+    timeRow(c.status === "waiting" ? "Since the merge, so far" : "From the merge to the end", fmtDur(elapsed(model, p)), null,
+      "From the start of the first step's build: build time and waits together.");
     box.appendChild(times);
 
     box.appendChild(el("h3", null, "Process progress"));
@@ -674,28 +981,64 @@
     steps.forEach(function (s) {
       var row = el("div", "cis-h-progress__row" + (s === cur ? " cis-h-progress__row--on" : ""));
       row.appendChild(stateIcon(s.state));
-      row.appendChild(el("span", null, s.name));
-      row.appendChild(el("span", "cis-h-mono", s.hit ? fmtDur(s.hit.duration_ms) : "–"));
-      if (s.hit && s.index > 0) row.title = "waited " + fmtDur(s.hit.wait_ms) + " after the previous step";
+      var what = el("span", "cis-h-progress__what");
+      what.appendChild(s.hit ? link(s.name, runUrl(root, s.hit.job, s.hit.number)) : el("span", null, s.name));
+      // when the step's build started: what a change is looked up by ("when was it promoted")
+      if (s.live) {
+        var liveAt = el("span", "cis-muted cis-h-progress__at", s.live.state === "queued" ? "in queue" : "running");
+        if (longQueue(model, p.flow, s.index, s.live)) markLong(liveAt, p.flow, s.index);
+        what.appendChild(liveAt);
+      }
+      row.appendChild(what);
+      row.appendChild(el("span", "cis-h-mono", s.hit ? fmtDur(s.hit.duration_ms)
+        : s.live ? fmtDur(Math.max(0, model.generated_ms - s.live.since_ms)) : "–"));
+      row.title = s.hit ? s.hit.job + " #" + s.hit.number + " " + s.hit.result + " · started " + fmtTime(s.hit.start_ms) +
+          " · ended " + fmtTime(s.hit.start_ms + s.hit.duration_ms) +
+          (s.index > 0 ? " · waited " + fmtDur(s.hit.wait_ms) + " after the previous step" : "")
+        : s.live ? liveTitle(s.live) : "";
       prog.appendChild(row);
     });
     box.appendChild(prog);
 
-    box.appendChild(el("h3", null, "Run links"));
+    box.appendChild(el("h3", null, "When"));
+    var when = el("div", "cis-h-times");
+    var whenRows = [];
+    function whenRow(label, ms, cls) {
+      if (ms == null) return;
+      whenRows.push({ label: label, ms: ms, cls: cls, k: whenRows.length });
+    }
+    if (p.feature) {
+      whenRow("Pull request opened", p.feature.pr.created_ms, "cis-muted");
+      if (p.feature.pr.state === "MERGED") whenRow("Pull request merged", p.feature.pr.closed_ms, "cis-muted");
+    }
+    var pullWhen = [];
+    p.pulls.forEach(function (x) {
+      if (x.created_ms != null) pullWhen.push([pullName(x) + " opened", x.created_ms]);
+      if (x.state === "MERGED" && x.closed_ms != null) pullWhen.push([pullName(x) + " merged", x.closed_ms]);
+    });
+    steps.forEach(function (s) {
+      if (s.hit) whenRow(s.name + " started", s.hit.start_ms, s.index === 0 ? "cis-h-times__row--main" : null);
+      else if (s.live) whenRow(s.name + (s.live.state === "queued" ? " queued" : " started"), s.live.since_ms);
+    });
+    pullWhen.forEach(function (x) { whenRow(x[0], x[1], "cis-muted"); });
+    var lastHit = c.hits[c.hits.length - 1];
+    if (c.status !== "waiting") whenRow(c.status === "delivered" ? "Delivered" : "Ended", lastHit.start_ms + lastHit.duration_ms);
+    // as it happened: the image's pull request is opened after the promote build starts, merged before the image is built
+    whenRows.sort(function (a, b) { return a.ms - b.ms || a.k - b.k; }).forEach(function (x) {
+      var r = el("div", "cis-h-times__row" + (x.cls ? " " + x.cls : ""));
+      r.appendChild(el("span", null, x.label));
+      r.appendChild(clock(x.ms));
+      when.appendChild(r);
+    });
+    when.appendChild(el("div", "cis-muted cis-h-times__sub", "Your time (" + zoneName(c.start_ms) + "); UTC on hover"));
+    box.appendChild(when);
+
+    // every build and pull request is a link where it is shown; here only the way to the details
     var links = el("div", "cis-h-links");
     var details = el("button", "jenkins-button jenkins-button--primary", "Process details");
     details.type = "button";
     details.addEventListener("click", function () { state.detail = true; redraw(); });
     links.appendChild(details);
-    if (p.feature && p.feature.pr.url) {
-      var pr = link("PR #" + p.feature.pr.id, p.feature.pr.url, "jenkins-button");
-      pr.target = "_blank";
-      pr.rel = "noopener";
-      links.appendChild(pr);
-    }
-    steps.forEach(function (s) {
-      if (s.hit) links.appendChild(link(s.name + " #" + s.hit.number, runUrl(root, s.hit.job, s.hit.number), "jenkins-button"));
-    });
     box.appendChild(links);
 
     var timed = allBoxes(tiers).filter(function (s) { return s.ms != null && s.stat && s.stat.median_ms != null; })
@@ -770,7 +1113,9 @@
 
     var head = el("div", "cis-h-detail__head");
     var titles = el("div");
-    var h = el("h2", null, p.id + " ");
+    var h = el("h2");
+    h.appendChild(link(p.id, runUrl(root, c.hits[0].job, c.hits[0].number)));
+    h.appendChild(document.createTextNode(" "));
     h.appendChild(badge(statusKey(p)));
     titles.appendChild(h);
     var cur = currentStep(steps, p);
@@ -778,7 +1123,8 @@
     titles.appendChild(el("p", "cis-muted", [c.row, p.feature ? "PR #" + p.feature.pr.id + " " + p.feature.pr.title : null,
       p.author || null, fmtDur(elapsed(model, p)), "started " + fmtTime(c.start_ms),
       c.status === "failed" ? "failed at " + cur.name + (bad ? ": " + bad.name : "")
-        : bad ? "delivered, " + bad.name + (bad.state === "warn" ? " unstable" : " not clean") : null].filter(Boolean).join("  ·  ")));
+        : bad ? "delivered, " + bad.name + (bad.state === "warn" ? " unstable" : " not clean") : null,
+      cur.live ? cur.name + ": " + liveText(model, cur.live) : null].filter(Boolean).join("  ·  ")));
     head.appendChild(titles);
     if (p.feature && p.feature.pr.url) {
       var pr = link("Open PR #" + p.feature.pr.id, p.feature.pr.url, "jenkins-button");
@@ -822,8 +1168,8 @@
         gh.appendChild(el("b", null, t.title));
         if (t.runs.length) {
           gh.appendChild(runLink(root, t.runs[0], "cis-h-mono"));
-          gh.appendChild(el("span", "cis-h-mono cis-muted", fmtDur(t.runs[0].duration_ms) +
-            (t.wait != null ? " · waited " + fmtDur(t.wait) : "")));
+          gh.appendChild(el("span", "cis-h-mono cis-muted", fmtDur(t.runs[0].duration_ms)));
+          if (t.wait != null) gh.appendChild(waitedSpan(p.flow, t.waitStep, t.wait, "cis-h-mono cis-muted"));
         } else {
           gh.appendChild(el("span", "cis-muted", t.next ? "expected next" : "not reached"));
         }
@@ -838,7 +1184,9 @@
       var fail = el("div", "cis-h-fail");
       var ft = el("div", "cis-h-fail__title");
       ft.appendChild(statusIcon("failed", true));
-      ft.appendChild(el("b", null, "Failed: " + cur.hit.job + " #" + cur.hit.number));
+      var fb = el("b", null, "Failed: ");
+      fb.appendChild(link(cur.hit.job + " #" + cur.hit.number, runUrl(root, cur.hit.job, cur.hit.number)));
+      ft.appendChild(fb);
       fail.appendChild(ft);
       fail.appendChild(el("p", null, bad ? "The run stopped at “" + bad.name + "”" + (bad.ms != null ? " after " + fmtDur(bad.ms) : "") + "."
         : "No stage failed: the reason is in the build log."));
@@ -895,7 +1243,8 @@
     var tools = el("div", "cis-h-tools");
     var search = el("input", "jenkins-input cis-search");
     search.type = "search";
-    search.placeholder = "Component, build, PR or revision…";
+    search.placeholder = "Component, build, PR or commit…";
+    search.title = "A part of any of them. “a + b” finds what has a or b; a version that ends with a commit or a pull request (1.4.0-12.ab12cd3, PR_7.9f8e7d6) is found by that commit or pull request.";
     search.value = state.query;
     tools.appendChild(search);
     var refresh = el("button", "jenkins-button", "↻");
@@ -915,6 +1264,15 @@
     page.appendChild(bar);
     page.appendChild(body);
 
+    // a link names the process ("#tab=lifecycle&process=api-78"): it is the one selected when the page opens
+    var linkedTo = C.hashGet().process;
+    if (linkedTo) {
+      var wanted = all.filter(function (p) { return p.slug === linkedTo; })[0];
+      if (wanted && state.linked !== linkedTo) {
+        state.sel = wanted.key;
+        state.linked = linkedTo; // once: a later pick in the list is not overridden by a Live refresh
+      }
+    }
     function redraw() {
       var shown = all.filter(matches);
       if (!shown.some(function (p) { return p.key === state.sel; })) {

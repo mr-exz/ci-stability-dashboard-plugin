@@ -4,6 +4,7 @@ import edu.umd.cs.findbugs.annotations.NonNull;
 import hudson.model.Cause;
 import hudson.model.ParameterValue;
 import hudson.model.ParametersAction;
+import hudson.model.Queue;
 import hudson.model.Run;
 import hudson.model.StringParameterValue;
 import hudson.scm.ChangeLogSet;
@@ -103,29 +104,14 @@ final class RunLinks {
     @NonNull
     static List<StatsStore.LinkRow> of(@NonNull Run<?, ?> run, @NonNull String job) {
         Set<StatsStore.LinkRow> out = new LinkedHashSet<>();
+        int number = run.getNumber();
         try {
-            for (Cause c : run.getCauses()) {
-                if (c instanceof Cause.UpstreamCause u) {
-                    add(out, run, job, new Ref(u.getUpstreamProject(), u.getUpstreamBuild()), UPSTREAM);
-                }
-            }
+            causes(out, job, number, run.getCauses());
         } catch (RuntimeException e) {
             LOGGER.log(Level.FINE, "causes of " + run.getExternalizableId(), e);
         }
         try {
-            ParametersAction pa = run.getAction(ParametersAction.class);
-            if (pa != null) {
-                for (ParameterValue v : pa.getAllParameters()) {
-                    if (v instanceof StringParameterValue s) {
-                        String value = s.getValue();
-                        if (value != null) {
-                            for (Ref r : refs(value)) {
-                                add(out, run, job, r, PARAMETER);
-                            }
-                        }
-                    }
-                }
-            }
+            parameters(out, job, number, run.getAction(ParametersAction.class));
         } catch (RuntimeException e) {
             LOGGER.log(Level.FINE, "parameters of " + run.getExternalizableId(), e);
         }
@@ -135,7 +121,7 @@ final class RunLinks {
                     for (ChangeLogSet.Entry e : set) {
                         String msg = message(e);
                         for (Ref r : refs(msg)) {
-                            add(out, run, job, r, CHANGELOG);
+                            add(out, job, number, r, CHANGELOG);
                         }
                     }
                 }
@@ -168,10 +154,50 @@ final class RunLinks {
         return msg == null ? "" : msg;
     }
 
-    private static void add(Set<StatsStore.LinkRow> out, Run<?, ?> run, String job, Ref to, String kind) {
-        if (to.job().equals(job) && to.number() == run.getNumber()) {
+    /**
+     * The links of a build still in the Jenkins queue, as it will have them when it starts: what started it and
+     * its parameters (it has no changes yet). Its number is not known: 0.
+     */
+    @NonNull
+    static List<StatsStore.LinkRow> ofQueued(@NonNull Queue.Item item, @NonNull String job) {
+        Set<StatsStore.LinkRow> out = new LinkedHashSet<>();
+        try {
+            causes(out, job, 0, item.getCauses());
+            parameters(out, job, 0, item.getAction(ParametersAction.class));
+        } catch (RuntimeException e) {
+            LOGGER.log(Level.FINE, "links of queue item " + item.getId(), e);
+        }
+        return new ArrayList<>(out);
+    }
+
+    private static void causes(Set<StatsStore.LinkRow> out, String job, int number, List<Cause> causes) {
+        for (Cause c : causes) {
+            if (c instanceof Cause.UpstreamCause u) {
+                add(out, job, number, new Ref(u.getUpstreamProject(), u.getUpstreamBuild()), UPSTREAM);
+            }
+        }
+    }
+
+    private static void parameters(Set<StatsStore.LinkRow> out, String job, int number, ParametersAction pa) {
+        if (pa == null) {
+            return;
+        }
+        for (ParameterValue v : pa.getAllParameters()) {
+            if (v instanceof StringParameterValue s) {
+                String value = s.getValue();
+                if (value != null) {
+                    for (Ref r : refs(value)) {
+                        add(out, job, number, r, PARAMETER);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void add(Set<StatsStore.LinkRow> out, String job, int number, Ref to, String kind) {
+        if (to.job().equals(job) && to.number() == number) {
             return; // itself
         }
-        out.add(new StatsStore.LinkRow(job, run.getNumber(), to.job(), to.number(), kind));
+        out.add(new StatsStore.LinkRow(job, number, to.job(), to.number(), kind));
     }
 }

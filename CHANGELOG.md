@@ -5,6 +5,54 @@ Changes go under it; a new version is a new section on top. When it reaches main
 [GitHub Releases](https://github.com/mr-exz/ci-stability-dashboard-plugin/releases) with that section as the
 notes. Versions 2 to 17 were `<commit count>.v<commit hash>`; 18.0.0 is newer than all of them.
 
+## 18.9.0 (2026-12-28)
+
+- **Lifecycle, In queue**: a running process whose next build sits in the Jenkins queue is listed as *In queue*
+  (a status of its own in the list, the filter, the counters and the pyramid), with how long it has waited, how
+  many builds of that job are queued before it and Jenkins' reason. One whose next build runs shows that build,
+  as a link. The store holds finished runs only, so this is read from Jenkins (its queue and the builds in
+  progress of the next step's jobs) when the page is built, and tied to the chain by the step's links.
+- Lifecycle, **statuses of a process that has not ended**: *Running* (a turning ring) only while its next build
+  runs, *In queue* (an hourglass) while that build waits in the Jenkins queue, *Waiting* (a dotted ring) when
+  there is no such build yet; before, all three read "Running". The counter of them together is *In progress*.
+- Lifecycle, **easier to read**: the selected process is the title (with its status); under it one fact a line
+  (the flow, when it started, who; each pull request with its branches). A tier's head has its builds and time
+  on the right and the pull request it opened on a line of its own. The side panel lists the pull requests the
+  same way, and *When* is in the order things happened. Links are underlined on hover only. The legend row is
+  gone: every icon says what it means on hover. The queue and waiting icons are drawn (the hourglass character
+  is an emoji in one font and an empty box in another).
+- **Links to a tab and to a process**: the address follows the tab (`.../ci-stability/#tab=lifecycle`) and, in
+  Lifecycle, the selected process (`#tab=lifecycle&process=api-78`: the row and the first build's number), so it
+  can be sent to someone. Without it the tab this browser showed last opens, as before.
+- Lifecycle: a build that did not end in SUCCESS has its result next to its link in the tier's head (its stages
+  may all be green: it failed after them); a build that spans several tiers is linked in the first; the pull
+  request's tier shows its last 3 builds; the list names a step's build as `Step #n`; the side panel keeps one
+  button, *Process details* (the builds and pull requests are links where they are shown).
+- `pullRequestTitle` on a flow (System form *Pull request tier*): the title of the tier with the builds of the
+  chain's pull request, above the first step. Empty: "Pull request validation", as before.
+- **Long waits** (`waitWarningMinutes` on a flow step; System form *Long wait, minutes*): a wait for the step
+  of that long or more — after the previous step ended, or in the Jenkins queue — is orange and highlighted in
+  Lifecycle (the "waited 6h 40m" between tiers, in the middle, and the queue time). 0, the default: never.
+- Lifecycle, **the pull request of a later step**: a delivery that opens a pull request in another repository
+  (the image's) shows it next to the component's own: in the pyramid tier of the step that opened it, the
+  header, the side panel (link, its last build, opened and merged in *When*) and the search (`PR-<n>`, title,
+  source branch). Wherever a pull request is named, its branches follow it (`dev/api-1.0.0-78.ab12cd3 → master`;
+  its title when the branch is not known). Nothing is configured: it is the pull request whose merge commit a later step's run built, or
+  whose build is linked with a run of the process (directly, or by a run that also links to that run).
+- Lifecycle **search**: also by `PR-<n>` / `PR_<n>`, a pull request's title and source branch, and a commit;
+  `a + b` finds what has `a` or `b`; a version that ends with a commit or a pull request (`1.4.0-12.ab12cd3`,
+  `PR_7.9f8e7d6`) is found by that commit or pull request, so an id a chat message carries can be pasted whole.
+- Lifecycle **times**: when a process started under its row in the list; when each step's build started in the
+  pyramid and under *Process progress*; a *When* block (pull request opened and merged, each step started,
+  delivered). These are in the viewer's own time zone (the browser's), with UTC on hover; the rest of the
+  dashboard stays in UTC.
+- Lifecycle **links**: the process id, the pull request, the current step's build, the steps under *Process
+  progress* and every box of the pyramid (to the build it is a part of) are links.
+- `stats.json`: a waiting chain may have `live` (`state` queued or running, `job`, `number`, `since_ms`, `why`,
+  `ahead`, `running`) and `pulls` (the pull requests of its later steps:
+  `project`, `id`, `step`, `title`, `url`, `state`, `from`, `to`, `created_ms`, `closed_ms`, `runs`); a flow has
+  `wait_warning_ms` (per step, null: none).
+
 ## 18.8.0 (2026-12-27)
 
 - **What a run's result means is set per flow** (`passed`, `failed`, `ignored`; System form *What a run's result

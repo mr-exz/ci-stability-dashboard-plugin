@@ -371,11 +371,19 @@ final class FlowModel {
             JSONArray steps = new JSONArray();
             flow.steps().forEach(s -> steps.add(s.name()));
             fj.put("steps", steps);
+            JSONArray waitWarnings = new JSONArray(); // per step: the wait that is highlighted, null: none
+            flow.steps()
+                    .forEach(s -> waitWarnings.add(
+                            s.waitWarningMs() > 0 ? (Object) s.waitWarningMs() : JSONNull.getInstance()));
+            fj.put("wait_warning_ms", waitWarnings);
             JSONObject results = new JSONObject(); // what each run result means for a chain of this flow
             Flow.Results.ALL.forEach(r -> results.put(r, flow.results().meaning(r)));
             fj.put("results", results);
             if (!flow.pyramid().isEmpty()) {
                 fj.put("pyramid", pyramidJson(flow));
+            }
+            if (flow.pullRequestTitle() != null) {
+                fj.put("pr_title", flow.pullRequestTitle());
             }
             JSONArray lanes = new JSONArray();
             JSONObject all = new JSONObject();

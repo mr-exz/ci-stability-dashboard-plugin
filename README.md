@@ -49,7 +49,10 @@ keeping months of builds.
     [pyramid](#pyramid) (a tier per step, a box per stage of its run, or the tiers and boxes you configure), with
     its steps, links and stage times; *Process details*: its stages as a timeline, the failed build with the part
     of its console log around the last error (while Jenkins keeps the build), each stage against the period's
-    median and p90. *Live* refreshes it.
+    median and p90. *Live* refreshes it. A running process whose next build sits in the Jenkins queue is listed
+    as *In queue*, with how long and how many builds of that job are queued before it. Every build, pull request
+    and step is a link; each step shows when its build started (in the viewer's time zone, UTC on hover); the search finds a process by component,
+    build number, pull request or commit.
   - **Statistics** (with delivery flows): per flow, tiles against the period before, how the time of each stage
     spreads (median, p90, mean, slowest), the time to the last step per day or week, how often each stage passes,
     the stages that fail most, and the queue of the step whose builds wait longest in the Jenkins queue (what
@@ -181,6 +184,49 @@ successful end; per step it splits into *wait* (queue, approvals) and *run*. A c
 step, in progress, or stopped (nothing went on for a day). Chains are counted from the first one that ever got
 linked, so history from before the later jobs existed is not reported as stopped.
 
+The store holds finished runs only. For a chain in progress the Lifecycle tab also asks Jenkins what its next
+step is doing now: a build of that step's jobs **in the queue** (a job that takes one build at a time works its
+queue off one by one) or **running**, tied to the chain by the step's `upstream` / `parameter` links (a running
+one also by `changelog`). In the queue: since when, how many builds of the job were queued before it, and
+Jenkins' reason. Neither: *no build of this step is queued or running for it yet*. A build that has started and
+waits inside its Pipeline (a `lock`, an `input`) is running for Jenkins, and is shown so.
+
+### Links and search
+
+The address follows what is shown: `.../ci-stability/#tab=lifecycle&process=api-78` opens the Lifecycle tab with
+that process selected (the row and the number of its first build), so a process can be sent as a link.
+
+The Lifecycle search takes a part of a component, a build (`api #78`), a pull request (`PR-7`, `PR_7`, its title
+or source branch) or a commit. `a + b` finds what has `a` or `b`. A version that ends with a commit or a pull
+request (`1.4.0-12.ab12cd3`, `PR_7.9f8e7d6`) is found by that commit or pull request, so an id a chat message
+carries (`1.4.0-12.ab12cd3 + PR_7.9f8e7d6`) can be pasted whole.
+
+### Long waits
+
+A step can say how long a change may wait for it. A longer wait is orange and highlighted in the Lifecycle tab:
+the "waited 6h 40m" between two tiers of the pyramid and the time in the Jenkins queue.
+
+```yaml
+          - name: "Verified"
+            jobs: "promote-component"
+            waitWarningMinutes: 120          # 2 hours or more waiting for this step: highlighted; 0 (default): never
+```
+
+The wait is from the end of the previous step's build to the start of this step's, or, for a process that
+still waits, until now. The first step has no wait. It only colours the tab: no alert is sent.
+
+### The pull request of a later step
+
+A delivery may open a pull request of its own in another repository (a component release that updates the
+image's package list) and merge it. With [pull requests](#pull-requests-and-tasks) collected for that repository's job, the
+Lifecycle tab shows it next to the component's pull request: in the pyramid tier of the step that opened it, in
+the header and the side panel, and the search finds it. A pull request is always followed by its branches
+(`dev/api-1.0.0-78.ab12cd3 → master`), or its title when the branch is not known. Nothing is configured; it is the pull request
+
+- whose merge commit a later step's run built, or
+- whose build is linked with a run of the process: by it, to it, or by a run that also links to that run (a test
+  run the step started, with the pull request's build as a parameter).
+
 ### What a run's result means
 
 A run ends with SUCCESS, UNSTABLE, FAILURE, NOT_BUILT or ABORTED. For a chain each of them means one of three
@@ -205,6 +251,9 @@ A result that is not named keeps its default; SUCCESS always passes; one named t
 failed, grey aborted; a delivered change with an unstable build is listed as *Unstable*.
 
 ### Pyramid
+
+Above the first step the tab draws a tier with the builds of the chain's pull request, "Pull request
+validation"; `pullRequestTitle: "..."` on the flow gives it another title.
 
 The **Lifecycle** tab draws a chain as a pyramid. Without configuration: a tier per step, a box per stage of the
 step's run (stages of a few seconds folded into one box). With `pyramid:` on a flow you name the tiers and say

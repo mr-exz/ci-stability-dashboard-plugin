@@ -1,15 +1,18 @@
 package io.github.mrexz.cistability.config;
 
+import edu.umd.cs.findbugs.annotations.CheckForNull;
 import edu.umd.cs.findbugs.annotations.NonNull;
 import hudson.Extension;
 import hudson.Util;
 import hudson.model.AbstractDescribableImpl;
 import hudson.model.Descriptor;
 import hudson.util.FormValidation;
+import io.github.mrexz.cistability.Flow;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.kohsuke.stapler.DataBoundConstructor;
 import org.kohsuke.stapler.DataBoundSetter;
 import org.kohsuke.stapler.QueryParameter;
@@ -27,6 +30,7 @@ public class FlowStepConfig extends AbstractDescribableImpl<FlowStepConfig> {
     private final String jobs;
     private String branches;
     private String linkBy = ALL_LINKS;
+    private int waitWarningMinutes;
 
     @DataBoundConstructor
     public FlowStepConfig(String name, String jobs) {
@@ -72,6 +76,19 @@ public class FlowStepConfig extends AbstractDescribableImpl<FlowStepConfig> {
     public void setLinkBy(String linkBy) {
         String v = Util.fixEmptyAndTrim(linkBy);
         this.linkBy = v == null ? ALL_LINKS : v;
+    }
+
+    public int getWaitWarningMinutes() {
+        return waitWarningMinutes;
+    }
+
+    /**
+     * A wait for this step (after the previous step, or in the queue) of this many minutes or more is highlighted
+     * in the Lifecycle tab; 0: never.
+     */
+    @DataBoundSetter
+    public void setWaitWarningMinutes(int waitWarningMinutes) {
+        this.waitWarningMinutes = Math.max(0, waitWarningMinutes);
     }
 
     @NonNull
