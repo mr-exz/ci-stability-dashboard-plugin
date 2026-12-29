@@ -91,6 +91,56 @@ class StatsStoreTest {
     }
 
     @Test
+    void whatARunProducedIsReplacedPerRunAndTravelsWithExports() throws Exception {
+        StatsStore prod = new StatsStore(tmp.resolve("prod.db").toFile());
+        StatsStore local = new StatsStore(tmp.resolve("local.db").toFile());
+        File export = tmp.resolve("export.db").toFile();
+        try {
+            StatsStore.RunRow run = plain(1, "SUCCESS");
+            prod.record(List.of(new StatsStore.Recorded(
+                    run,
+                    List.of(),
+                    List.of(),
+                    List.of(),
+                    List.of(new StatsStore.ProducedRow(
+                            "promote-component", 1, 0, "rpm", "old.rpm", null, List.of())))));
+            // recorded again (recalculation): replaced, not added to
+            prod.record(List.of(new StatsStore.Recorded(
+                    run,
+                    List.of(),
+                    List.of(),
+                    List.of(),
+                    List.of(
+                            new StatsStore.ProducedRow(
+                                    "promote-component",
+                                    1,
+                                    0,
+                                    "rpm",
+                                    "api-1.0-1.x86_64.rpm",
+                                    "https://repo/x/",
+                                    List.of("Upload", "Publish")),
+                            new StatsStore.ProducedRow(
+                                    "promote-component", 1, 1, "image", "os.img", null, List.of())))));
+            List<StatsStore.ProducedRow> got = prod.allProduced();
+            assertEquals(2, got.size(), got.toString());
+            assertEquals("api-1.0-1.x86_64.rpm", got.get(0).name());
+            assertEquals("https://repo/x/", got.get(0).url());
+            assertEquals(List.of("Upload", "Publish"), got.get(0).stages(), "innermost first");
+            assertEquals(List.of(), got.get(1).stages());
+            // runs only: what they produced is left alone
+            prod.upsertRuns(List.of(run));
+            assertEquals(2, prod.allProduced().size());
+
+            prod.snapshot(export);
+            local.importFrom(export);
+            assertEquals(got, local.allProduced(), "it comes with an import");
+        } finally {
+            prod.close();
+            local.close();
+        }
+    }
+
+    @Test
     void stagesAreReplacedPerRunAndTravelWithExports() throws Exception {
         StatsStore prod = new StatsStore(tmp.resolve("prod.db").toFile());
         StatsStore local = new StatsStore(tmp.resolve("local.db").toFile());

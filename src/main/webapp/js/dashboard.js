@@ -1774,7 +1774,82 @@
     return wrap;
   }
 
-  function renderReportFlow(r) {
+  /** How many delivered changes the Summary lists with what they produced. */
+  var DELIVERED_SHOWN = 15;
+
+  /**
+   * "What was delivered": the delivered changes of the period, newest first, each with what its builds produced
+   * (packages, the image), by kind. null when none of them recorded anything (no ciStabilityProduced, no
+   * archived package).
+   */
+  function reportProduced(r, model) {
+    var flow = (model.flows || []).filter(function (f) { return f.id === r.id; })[0];
+    if (!flow || !r.columns.length) return null;
+    var from = r.columns[0].start_ms;
+    var done = (flow.chains || []).filter(function (c) {
+      return c.status === "delivered" && c.start_ms >= from &&
+        c.hits.some(function (h) { return h.produced && h.produced.length; });
+    }).sort(function (a, b) { return b.start_ms - a.start_ms; });
+    if (!done.length) return null;
+    var kinds = [];
+    done.forEach(function (c) {
+      c.hits.forEach(function (h) {
+        (h.produced || []).forEach(function (x) { if (kinds.indexOf(x.kind) < 0) kinds.push(x.kind); });
+      });
+    });
+    var wrap = el("div", "cis-table-wrap");
+    var table = el("table", "jenkins-table jenkins-table--small cis-table");
+    var hr = el("tr");
+    ["Change", "Delivered"].concat(kinds).forEach(function (h) { hr.appendChild(el("th", null, h)); });
+    var thead = el("thead");
+    thead.appendChild(hr);
+    table.appendChild(thead);
+    var tbody = el("tbody");
+    done.slice(0, DELIVERED_SHOWN).forEach(function (c) {
+      var first = c.hits[0], last = c.hits[c.hits.length - 1];
+      var tr = el("tr");
+      var id = el("td");
+      var a = el("a", null, c.row + " #" + first.number);
+      a.href = jobRunHref(first.job, first.number);
+      a.title = first.job + " #" + first.number + (first.revision ? " · " + String(first.revision).slice(0, 7) : "");
+      id.appendChild(a);
+      tr.appendChild(id);
+      tr.appendChild(el("td", null, fmtTime(last.start_ms + last.duration_ms)));
+      kinds.forEach(function (kind) {
+        var td = el("td", "cis-report__made");
+        c.hits.forEach(function (h) {
+          (h.produced || []).forEach(function (x) {
+            if (x.kind !== kind) return;
+            var url = x.url || "";
+            var e;
+            if (/^https?:\/\//i.test(url)) {
+              e = el("a", null, x.name);
+              e.href = url;
+              e.target = "_blank";
+              e.rel = "noopener";
+            } else if (/^artifact\//.test(url)) {
+              e = el("a", null, x.name);
+              e.href = jobRunHref(h.job, h.number) + url;
+            } else {
+              e = el("span", null, x.name);
+            }
+            e.title = "Produced by " + h.job + " #" + h.number + (x.stages && x.stages.length ? " · " + x.stages[0] : "");
+            td.appendChild(el("div", null)).appendChild(e);
+          });
+        });
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    if (done.length > DELIVERED_SHOWN) {
+      wrap.appendChild(el("p", "cis-muted cis-note", "The newest " + DELIVERED_SHOWN + " of " + done.length + "."));
+    }
+    return wrap;
+  }
+
+  function renderReportFlow(r, model) {
     var card = el("section", "cis-section cis-report");
     var head = el("div", "cis-section__head");
     head.appendChild(el("h2", null, r.title));
@@ -1809,6 +1884,11 @@
     card.appendChild(reportFailures(r));
     card.appendChild(el("h3", null, "By component"));
     card.appendChild(reportRows(r));
+    var made = reportProduced(r, model);
+    if (made) {
+      card.appendChild(el("h3", null, "What was delivered"));
+      card.appendChild(made);
+    }
 
     var chart = null;
     card.cisDraw = function () {
@@ -2093,7 +2173,7 @@
       "Thresholds: Manage Jenkins → System → CI Stability → Summary tab settings."));
     var draws = [];
     model.report.forEach(function (r) {
-      var card = renderReportFlow(r);
+      var card = renderReportFlow(r, model);
       box.appendChild(card);
       if (card.cisDraw) draws.push(card.cisDraw);
     });

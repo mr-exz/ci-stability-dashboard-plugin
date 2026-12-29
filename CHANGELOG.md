@@ -5,6 +5,32 @@ Changes go under it; a new version is a new section on top. When it reaches main
 [GitHub Releases](https://github.com/mr-exz/ci-stability-dashboard-plugin/releases) with that section as the
 notes. Versions 2 to 17 were `<commit count>.v<commit hash>`; 18.0.0 is newer than all of them.
 
+## 18.10.0 (2026-12-29)
+
+- Lifecycle, **when each block ended**: every box of the pyramid has, under its time, when it ended ("ended
+  11:42"; with the date when that is not the day its build started); a tier's head has its build's start and end
+  ("28 Dec 11:02 → 11:45"); the boxes of the pull request's builds too. In the viewer's time zone, UTC on hover,
+  as the *When* block. A configured box ends when the last of its stages did.
+- Lifecycle, **what a build produced** (packages, an image): listed under the boxes of its tier, a row per kind
+  and block ("Produced rpm ×2 · by Publish RPM · the names", linked to where they are), and the search finds a
+  process by such a name. Stored with the run (table `produced`; exports and imports carry it). From three
+  sources, a name listed once:
+  - the new Pipeline step `ciStabilityProduced kind: 'rpm', names: [...], url: '…'` (or `name:`): the build says
+    it, the stage the step runs in is noted (that is the block it is listed "by"). It only notes names with the
+    build and never fails it; a shared publish function is the one place to call it for every job;
+  - a build's archived artifacts that are packages or images by their file name (`.rpm`, `.deb`, `.jar`, `.img`,
+    `.qcow2`, …: the list is in the README), with nothing in the Jenkinsfile;
+  - the console log, per flow step: `producedLog` (a regex looked for in each line; the name is its group
+    `name`, else its first group, else the match) and `producedKind` (System form *Produced, from the log* and
+    *Produced, kind*). Read once when the run ends; no stage, no link. Works for the builds Jenkins already has.
+- Summary: **What was delivered**: the delivered changes of the period, newest first (15), each with what its
+  builds produced, a column per kind. Shown when a delivered change recorded something.
+- Lifecycle, *When*: each step also has when it ended (the last one's end is *Delivered* / *Ended*, as before).
+
+  Runs recorded before have nothing until *Recalculate from Jenkins* (for the builds Jenkins still keeps).
+- `stats.json`: a stage of a chain's run has `start_ms`; a run may have `produced` (`kind`, `name`, `url` when
+  known: absolute, or `artifact/…` under the run; `stages`: the stages it was produced in, innermost first).
+
 ## 18.9.0 (2026-12-28)
 
 - **Lifecycle, In queue**: a running process whose next build sits in the Jenkins queue is listed as *In queue*

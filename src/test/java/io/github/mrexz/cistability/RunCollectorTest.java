@@ -60,6 +60,66 @@ class RunCollectorTest {
     }
 
     @Test
+    void whatABuildProducedIsRecordedWithItsStage(JenkinsRule j) throws Exception {
+        TestViews.example();
+        WorkflowJob p = j.createProject(WorkflowJob.class, "promote-component");
+        p.setDefinition(new CpsFlowDefinition(
+                "stage('Publish') {\n"
+                        + "  stage('Upload') {\n"
+                        + "    ciStabilityProduced kind: 'rpm', names: ['api-1.0-1.x86_64.rpm', 'api-stand-1.0-1.x86_64.rpm'],"
+                        + " url: 'https://repo.example/rpm/'\n"
+                        + "    ciStabilityProduced kind: 'rpm', name: 'api-1.0-1.x86_64.rpm'\n" // again: once
+                        + "  }\n"
+                        + "}\n"
+                        + "ciStabilityProduced kind: 'image', name: 'os-1.0.img', url: 'javascript:alert(1)'\n"
+                        + "ciStabilityProduced kind: 'image'\n" // no name: skipped, the build goes on
+                        + "node { writeFile file: 'out/extra.deb', text: 'x'; writeFile file: 'report.xml', text: 'x'\n"
+                        + "  archiveArtifacts 'out/extra.deb, report.xml' }\n",
+                true));
+        var build = j.buildAndAssertSuccess(p);
+        j.waitUntilNoActivity();
+        j.assertLogContains("CI Stability: produced rpm api-1.0-1.x86_64.rpm, api-stand-1.0-1.x86_64.rpm", build);
+
+        List<StatsStore.ProducedRow> got = StatsStore.get().allProduced();
+        assertEquals(4, got.size(), got.toString());
+        assertEquals("rpm", got.get(0).kind());
+        assertEquals("api-1.0-1.x86_64.rpm", got.get(0).name());
+        assertEquals("https://repo.example/rpm/", got.get(0).url());
+        assertEquals(List.of("Upload", "Publish"), got.get(0).stages(), "the stages it ran in, innermost first");
+        assertEquals("api-stand-1.0-1.x86_64.rpm", got.get(1).name());
+        assertEquals("os-1.0.img", got.get(2).name());
+        assertEquals(null, got.get(2).url(), "only http(s) links are kept");
+        assertEquals(List.of(), got.get(2).stages());
+        // an archived package no step named: found by its file name; the report is not a package
+        assertEquals("deb", got.get(3).kind());
+        assertEquals("extra.deb", got.get(3).name());
+        assertEquals("artifact/out/extra.deb", got.get(3).url());
+    }
+
+    @Test
+    void whatABuildProducedIsReadFromItsLogByTheStepsRegex(JenkinsRule j) throws Exception {
+        FlowStepConfig built = new FlowStepConfig("Built", "app-build");
+        built.setProducedLog("upload \\S*?(?<name>[^/\\s]+\\.rpm) ->");
+        built.setProducedKind("rpm");
+        FlowConfig flow = new FlowConfig("Delivery");
+        flow.setSteps(List.of(built));
+        CiStabilityConfiguration.get().setFlows(List.of(flow));
+        WorkflowJob p = j.createProject(WorkflowJob.class, "app-build");
+        p.setDefinition(new CpsFlowDefinition(
+                "echo '[publish] upload rpmbuild/RPMS/x86_64/app-1.0-7.ab12cd3.x86_64.rpm -> repo/main/'\n"
+                        + "echo '[publish] upload rpmbuild/RPMS/x86_64/app-1.0-7.ab12cd3.x86_64.rpm -> repo/latest/'\n"
+                        + "echo 'nothing to upload here.rpm'\n",
+                true));
+        j.buildAndAssertSuccess(p);
+        j.waitUntilNoActivity();
+
+        List<StatsStore.ProducedRow> got = StatsStore.get().allProduced();
+        assertEquals(1, got.size(), got.toString());
+        assertEquals("rpm", got.get(0).kind());
+        assertEquals("app-1.0-7.ab12cd3.x86_64.rpm", got.get(0).name());
+    }
+
+    @Test
     void pipelineStagesAreRecordedAndShownOnTheJobPage(JenkinsRule j) throws Exception {
         TestViews.example(); // views come from the configuration
         WorkflowJob p = j.createProject(WorkflowJob.class, "promote-component");

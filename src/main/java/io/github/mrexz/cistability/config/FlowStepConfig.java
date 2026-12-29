@@ -28,6 +28,8 @@ public class FlowStepConfig extends AbstractDescribableImpl<FlowStepConfig> {
     private String branches;
     private String linkBy = ALL_LINKS;
     private int waitWarningMinutes;
+    private String producedKind;
+    private String producedLog;
 
     @DataBoundConstructor
     public FlowStepConfig(String name, String jobs) {
@@ -88,6 +90,29 @@ public class FlowStepConfig extends AbstractDescribableImpl<FlowStepConfig> {
         this.waitWarningMinutes = Math.max(0, waitWarningMinutes);
     }
 
+    public String getProducedKind() {
+        return producedKind;
+    }
+
+    /** What the names {@link #setProducedLog} finds are listed as ({@code rpm}, {@code image}); empty: "artifact". */
+    @DataBoundSetter
+    public void setProducedKind(String producedKind) {
+        this.producedKind = Util.fixEmptyAndTrim(producedKind);
+    }
+
+    public String getProducedLog() {
+        return producedLog;
+    }
+
+    /**
+     * What a run of this step produced, read from its console log: a regex looked for in each line; the name is
+     * its group {@code name}, else its first group, else the whole match. Empty: the log is not read.
+     */
+    @DataBoundSetter
+    public void setProducedLog(String producedLog) {
+        this.producedLog = Util.fixEmptyAndTrim(producedLog);
+    }
+
     @NonNull
     public Set<String> linkKinds() {
         Set<String> out = new LinkedHashSet<>();
@@ -114,6 +139,10 @@ public class FlowStepConfig extends AbstractDescribableImpl<FlowStepConfig> {
         }
 
         public FormValidation doCheckBranches(@QueryParameter String value) {
+            return ViewConfig.checkRegex(value);
+        }
+
+        public FormValidation doCheckProducedLog(@QueryParameter String value) {
             return ViewConfig.checkRegex(value);
         }
 

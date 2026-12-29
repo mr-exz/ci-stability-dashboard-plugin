@@ -51,8 +51,9 @@ keeping months of builds.
     of its console log around the last error (while Jenkins keeps the build), each stage against the period's
     median and p90. *Live* refreshes it. A running process whose next build sits in the Jenkins queue is listed
     as *In queue*, with how long and how many builds of that job are queued before it. Every build, pull request
-    and step is a link; each step shows when its build started (in the viewer's time zone, UTC on hover); the search finds a process by component,
-    build number, pull request or commit.
+    and step is a link; each step shows when its build started and ended, each box when it ended (in the viewer's
+    time zone, UTC on hover); under a tier's boxes, [what its builds produced](#what-a-build-produced) (packages,
+    an image); the search finds a process by component, build number, pull request, commit or a produced package.
   - **Statistics** (with delivery flows): per flow, tiles against the period before, how the time of each stage
     spreads (median, p90, mean, slowest), the time to the last step per day or week, how often each stage passes,
     the stages that fail most, and the queue of the step whose builds wait longest in the Jenkins queue (what
@@ -197,7 +198,8 @@ The address follows what is shown: `.../ci-stability/#tab=lifecycle&process=api-
 that process selected (the row and the number of its first build), so a process can be sent as a link.
 
 The Lifecycle search takes a part of a component, a build (`api #78`), a pull request (`PR-7`, `PR_7`, its title
-or source branch) or a commit. `a + b` finds what has `a` or `b`. A version that ends with a commit or a pull
+or source branch), a commit, or the name of something a build [produced](#what-a-build-produced) (an rpm, an
+image). `a + b` finds what has `a` or `b`. A version that ends with a commit or a pull
 request (`1.4.0-12.ab12cd3`, `PR_7.9f8e7d6`) is found by that commit or pull request, so an id a chat message
 carries (`1.4.0-12.ab12cd3 + PR_7.9f8e7d6`) can be pasted whole.
 
@@ -226,6 +228,60 @@ the header and the side panel, and the search finds it. A pull request is always
 - whose merge commit a later step's run built, or
 - whose build is linked with a run of the process: by it, to it, or by a run that also links to that run (a test
   run the step started, with the pull request's build as a parameter).
+
+### What a build produced
+
+The Lifecycle tab lists under a tier what its builds produced: `Produced rpm ×2 · by Publish RPM ·
+api-1.4.0-12.ab12cd3.x86_64.rpm …`, and the search finds a process by such a name ("which build made this
+image"). The Summary tab lists the delivered changes of the period with it (*What was delivered*). It is stored
+with the run, so it stays after Jenkins deletes the build. Three sources, a name listed once:
+
+- **The build says it**, with the `ciStabilityProduced` Pipeline step:
+
+  ```groovy
+  ciStabilityProduced kind: 'rpm', names: ['api-1.4.0-12.ab12cd3.x86_64.rpm', 'api-stand-1.4.0-12.ab12cd3.x86_64.rpm'],
+                      url: 'https://artifactory.example.com/ui/repos/tree/General/rpm/main/x86_64/'
+  ciStabilityProduced kind: 'image', name: 'os-1.4.0-212-x86_64.img', url: 'https://…/os-1.4.0-212-x86_64.img'
+  ```
+
+  `kind` is free text (the heading), `name` or `names` what was produced, `url` (optional, http or https) where
+  it is: the names link there. The stage the step runs in is noted: the names are listed in the tier of the box
+  that has that stage, "by" that box. The step only notes names with the build: it uploads nothing, and never
+  fails the build (a call without a name is skipped with a line in the log). The same name twice (a retry) is
+  kept once; a build keeps up to 200 names.
+
+  Put it where the upload is, once: a shared library's publish function covers every job that calls it. For a
+  library that must also work where this plugin is not installed (or is older than 18.10.0):
+
+  ```groovy
+  try {
+      ciStabilityProduced kind: 'rpm', names: rpmFiles, url: repoUrl
+  } catch (NoSuchMethodError e) {
+      echo 'ciStabilityProduced: no such step here, skipped'
+  }
+  ```
+
+- **Archived artifacts**, with nothing in the Jenkinsfile: the files a build archived (`archiveArtifacts`) that
+  are packages or images by their name (`.rpm .deb .apk .jar .war .ear .hpi .whl .nupkg .gem`; `.img .qcow2 .iso
+  .raw .vmdk .ova .vhd .vhdx` as *image*), linked to the archived file. Without a stage: listed in the first tier
+  of their build.
+
+- **The console log**, per flow step, with nothing in the Jenkinsfile either: a regex looked for in each line of
+  the log of the step's runs. The name is its group `(?<name>…)`, else its first group, else the whole match.
+
+  ```yaml
+          - name: "Merged & built"
+            jobs: 'components/(?<name>.+)-build'
+            producedLog: 'upload \S*?(?<name>[^/\s]+\.rpm) ->'   # "[publish] upload a/b/api-1.4.0-12.x86_64.rpm -> repo/"
+            producedKind: "rpm"                                  # the heading; empty: artifact
+  ```
+
+  The log is read once, when the run ends (the first 32 MB; a line is cut at 2000 characters). No stage and no
+  link: listed in the first tier of the build. This is the way for builds Jenkins already has: after the regex
+  is set, *Recalculate from Jenkins* reads their logs.
+
+Runs recorded before 18.10.0 have nothing; *Manage ▾ → Recalculate from Jenkins* reads it from the builds
+Jenkins still keeps (their archived artifacts and logs; a step they did not run says nothing).
 
 ### What a run's result means
 

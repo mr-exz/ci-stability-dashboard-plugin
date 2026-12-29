@@ -169,7 +169,8 @@ class FlowModelTest {
         FlowModel.attachStages(
                 flows,
                 List.of(
-                        new StatsStore.StageRow("promote-component", 7, 1, "Create environment", "FAILED", 0, 2 * MIN),
+                        new StatsStore.StageRow(
+                                "promote-component", 7, 1, "Create environment", "FAILED", 5000, 2 * MIN),
                         new StatsStore.StageRow("promote-component", 7, 0, "Build image", "SUCCESS", 0, MIN),
                         new StatsStore.StageRow("promote-component", 99, 0, "Another run", "SUCCESS", 0, MIN)));
 
@@ -182,6 +183,24 @@ class FlowModelTest {
         assertEquals("Build image", stages.getJSONObject(0).getString("name"));
         assertEquals("FAILED", stages.getJSONObject(1).getString("status"));
         assertEquals(2 * MIN, stages.getJSONObject(1).getLong("duration_ms"));
+        assertEquals(5000, stages.getJSONObject(1).getLong("start_ms"), "when the stage started: its end is known");
+
+        FlowModel.attachProduced(
+                flows,
+                List.of(
+                        new StatsStore.ProducedRow(
+                                "promote-component", 7, 1, "image", "os.img", null, List.of("Build image")),
+                        new StatsStore.ProducedRow(
+                                "promote-component", 7, 0, "rpm", "a.rpm", "https://repo/a/", List.of()),
+                        new StatsStore.ProducedRow("promote-component", 99, 0, "rpm", "other.rpm", null, List.of())));
+        assertTrue(!hits.getJSONObject(0).has("produced"), "a run that produced nothing has no field");
+        JSONArray produced = hits.getJSONObject(1).getJSONArray("produced");
+        assertEquals(2, produced.size(), "only this run's");
+        assertEquals("a.rpm", produced.getJSONObject(0).getString("name"), "in the run's order");
+        assertEquals("https://repo/a/", produced.getJSONObject(0).getString("url"));
+        assertTrue(!produced.getJSONObject(1).has("url"));
+        assertEquals(
+                "Build image", produced.getJSONObject(1).getJSONArray("stages").getString(0));
     }
 
     @Test

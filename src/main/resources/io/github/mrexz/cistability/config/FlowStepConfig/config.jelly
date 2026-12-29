@@ -17,6 +17,14 @@
            description="Optional: a wait for this step (after the previous step ended, or in the Jenkins queue) of this many minutes or more is highlighted in the Lifecycle tab. 0: never. Not used by the first step.">
     <f:number default="0" min="0"/>
   </f:entry>
+  <f:entry title="Produced, from the log" field="producedLog"
+           description="Optional: what a run of this step produced, read from its console log (when the build does not say it with ciStabilityProduced). A regex looked for in each line; the name is its group (?&lt;name&gt;…), else its first group, else the whole match. E.g. upload \S*?(?&lt;name&gt;[^/\s]+\.rpm) -&gt;">
+    <f:textbox/>
+  </f:entry>
+  <f:entry title="Produced, kind" field="producedKind"
+           description="What those names are listed as in the Lifecycle tab: rpm, image, … Empty: artifact.">
+    <f:textbox placeholder="rpm"/>
+  </f:entry>
   <f:entry>
     <div align="right"><f:repeatableDeleteButton/></div>
   </f:entry>

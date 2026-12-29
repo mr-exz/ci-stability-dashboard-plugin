@@ -1,0 +1,12 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
+  <f:entry title="Kind" field="kind" description="What it is: rpm, image, … It is the heading the names are listed under.">
+    <f:textbox placeholder="rpm"/>
+  </f:entry>
+  <f:entry title="Name" field="name" description="One name; several of a kind: names: ['a.rpm', 'b.rpm'] in the script.">
+    <f:textbox placeholder="api-1.4.0-12.ab12cd3.x86_64.rpm"/>
+  </f:entry>
+  <f:entry title="URL" field="url" description="Optional: where it is (http or https). The names link there.">
+    <f:textbox/>
+  </f:entry>
+</j:jelly>

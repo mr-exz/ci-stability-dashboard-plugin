@@ -286,7 +286,9 @@ public class CiStabilityConfiguration extends GlobalConfiguration {
                             Pattern.compile(sc.getJobs()),
                             sc.getBranches() == null ? null : Pattern.compile(sc.getBranches()),
                             sc.linkKinds(),
-                            sc.getWaitWarningMinutes() * 60_000L));
+                            sc.getWaitWarningMinutes() * 60_000L,
+                            sc.getProducedLog() == null ? null : Pattern.compile(sc.getProducedLog()),
+                            sc.getProducedKind()));
                 }
                 if (steps.isEmpty()) {
                     // one step is enough: with pull requests, a feature goes task -> PR -> merged & built

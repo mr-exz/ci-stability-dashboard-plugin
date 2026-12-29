@@ -2043,3 +2043,53 @@ a.cis-h-long {
 
 /* the one button of the panel: apart from the block above it */
 .cis-h-panel .cis-h-links { margin: 0.9rem 0 0.4rem; }
+
+/* a box: its time, and under it when it ended */
+.cis-h-box__when {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  margin-left: 0.4rem;
+  line-height: 1.25;
+}
+.cis-h-box__when .cis-h-box__time { margin-left: 0; }
+.cis-h-box__at {
+  color: var(--text-color-secondary, #666);
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+/* what the builds of a tier produced: packages, an image */
+.cis-h-made {
+  display: grid;
+  gap: 0.3rem;
+  margin-top: 0.7rem;
+  padding-top: 0.55rem;
+  border-top: 1px dashed var(--cis-line);
+  font-size: 0.82rem;
+}
+.cis-h-made__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 0.6rem;
+  align-items: baseline;
+}
+.cis-h-made__kind { flex: none; font-weight: 600; white-space: nowrap; }
+.cis-h-made__by { flex: none; white-space: nowrap; }
+.cis-h-made__list {
+  display: flex;
+  flex: 1 1 16rem;
+  flex-wrap: wrap;
+  gap: 0.15rem 0.9rem;
+  min-width: 0;
+}
+.cis-h-made__item {
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+.cis-report__made {
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
