@@ -77,7 +77,26 @@ final class RunExtractor {
                 run.getTimeInMillis(),
                 duration,
                 result.toString());
-        return new StatsStore.Recorded(row, stages(run, job), RunLinks.of(run, job), k.pr() ? List.of() : commits(run));
+        return new StatsStore.Recorded(
+                row,
+                stages(run, job),
+                RunLinks.of(run, job),
+                k.pr() ? List.of() : commits(run),
+                ProducedAction.of(run, job, logRules(k)));
+    }
+
+    /** The flow steps a run of this job is a run of, that read what it produced from its console log. */
+    @NonNull
+    static List<Flow.Step> logRules(@NonNull JobKey k) {
+        List<Flow.Step> out = new ArrayList<>();
+        for (Flow f : CiStabilityConfiguration.get().flows()) {
+            for (Flow.Step s : f.steps()) {
+                if (s.producedLog() != null && s.takes(k.project(), k.branch(), k.pr())) {
+                    out.add(s);
+                }
+            }
+        }
+        return out;
     }
 
     static final int MAX_COMMITS = 500;

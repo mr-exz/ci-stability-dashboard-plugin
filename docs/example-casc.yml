@@ -120,6 +120,10 @@ unclassified:
             jobs: "promote-component"
             linkBy: "upstream,parameter"
             waitWarningMinutes: 120                        # optional: waiting this long for the step is highlighted in Lifecycle
+            # optional: what a run of the step produced, read from its console log (the build can say it itself
+            # with the ciStabilityProduced step instead); the name: group "name", else group 1, else the match
+            # producedLog: 'upload \S*?(?<name>[^/\s]+\.rpm) ->'
+            # producedKind: "rpm"
           - name: "Published"                              # the merged commit says "Verified: <promote run URL>"
             jobs: "image-build"
             branches: "master"

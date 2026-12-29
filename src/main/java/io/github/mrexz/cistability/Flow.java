@@ -126,13 +126,28 @@ public record Flow(
      * @param linkBy link kinds that tie a run of this step to the previous step's run
      * @param waitWarningMs a wait for this step (after the previous one, or in the queue) of this long or more is
      *     highlighted in the Lifecycle tab; 0: never
+     * @param producedLog what a run of this step produced, from its console log: looked for in each line (the name:
+     *     its group {@code name}, else its first group, else the match); null: the log is not read
+     * @param producedKind what those names are listed as; null: "artifact"
      */
     public record Step(
             @NonNull String name,
             @NonNull Pattern jobs,
             @CheckForNull Pattern branches,
             @NonNull Set<String> linkBy,
-            long waitWarningMs) {
+            long waitWarningMs,
+            @CheckForNull Pattern producedLog,
+            @CheckForNull String producedKind) {
+
+        /** A step whose runs' logs are not read. */
+        public Step(
+                @NonNull String name,
+                @NonNull Pattern jobs,
+                @CheckForNull Pattern branches,
+                @NonNull Set<String> linkBy,
+                long waitWarningMs) {
+            this(name, jobs, branches, linkBy, waitWarningMs, null, null);
+        }
 
         /** A step whose waits are never highlighted. */
         public Step(

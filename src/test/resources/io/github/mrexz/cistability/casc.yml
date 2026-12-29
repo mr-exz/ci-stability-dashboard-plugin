@@ -116,6 +116,8 @@ unclassified:
           - name: "Merged & built"                         # the master build a merge starts
             jobs: 'components/(?<name>api|auth|billing|billing-model|events|mail|notify|search|tables|web)-build'
             branches: "master"
+            producedLog: 'upload \S*?(?<name>[^/\s]+\.rpm) ->'  # what the build produced, from its console log
+            producedKind: "rpm"
           - name: "Verified"                               # queued by the component build (build job:, SOURCE_URL)
             jobs: "promote-component"
             linkBy: "upstream,parameter"

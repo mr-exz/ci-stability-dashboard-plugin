@@ -2,7 +2,8 @@
  * CI Stability: the Lifecycle tab (page "history"). The recent chains of the delivery flows ("processes") as a list, the selected
  * one drawn as a pyramid (a tier per flow step, a box per stage of its run) with a side panel, and a detail view
  * of one process (its stages as a timeline, each against the period's median and p90).
- * Everything comes from stats.json: flows[].chains (runs with their stages) and report[].steps (stage statistics).
+ * Everything comes from stats.json: flows[].chains (runs with their stages and what they produced) and
+ * report[].steps (stage statistics).
  * Loaded before dashboard.js, which adds the page when a flow is configured. No inline script; text through
  * textContent.
  */
@@ -83,10 +84,16 @@
     return a;
   }
   var MONTH = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  /** "28 Dec 11:02": a moment short, in the viewer's own time zone (the browser's); the year only when it is not this one. */
-  function fmtClock(ms) {
+  /**
+   * "28 Dec 11:02": a moment short, in the viewer's own time zone (the browser's); the year only when it is not this one.
+   * With sameDayAs (a moment): "11:02" alone when it is on that day, the date is already written there.
+   */
+  function fmtClock(ms, sameDayAs) {
     var d = new Date(ms);
     function pad(n) { return (n < 10 ? "0" : "") + n; }
+    if (sameDayAs != null && new Date(sameDayAs).toDateString() === d.toDateString()) {
+      return pad(d.getHours()) + ":" + pad(d.getMinutes());
+    }
     return d.getDate() + " " + MONTH[d.getMonth()] +
       (d.getFullYear() !== new Date().getFullYear() ? " " + d.getFullYear() : "") +
       " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
@@ -173,7 +180,9 @@
       if (hit && hit.stages && hit.stages.length) {
         stages = hit.stages.map(function (s) {
           var cls = stateOf(s.status);
-          return { name: s.name, state: cls, status: s.status, ms: s.status === "NOT_EXECUTED" ? null : s.duration_ms, stat: stats[s.name] || null };
+          var ran = s.status !== "NOT_EXECUTED";
+          return { name: s.name, state: cls, status: s.status, ms: ran ? s.duration_ms : null,
+            end: ran && s.start_ms ? s.start_ms + s.duration_ms : null, stat: stats[s.name] || null };
         });
       } else {
         stages = Object.keys(stats).map(function (n) { return { name: n, state: hit ? st : "none", status: null, ms: null, stat: stats[n] }; });
@@ -314,7 +323,10 @@
     var pr = p.feature ? p.feature.pr : null;
     var hay = [p.id, p.author, pr ? "#" + pr.id + " pr-" + pr.id + " pr_" + pr.id + " pr #" + pr.id + " " + pr.title +
         " " + (pr.from || "") : ""]
-      .concat(p.chain.hits.map(function (h) { return h.job + " #" + h.number + " " + (h.revision || ""); }))
+      .concat(p.chain.hits.map(function (h) {
+        return h.job + " #" + h.number + " " + (h.revision || "") + " " +
+          (h.produced || []).map(function (x) { return x.name; }).join(" ");
+      }))
       .concat(p.pulls.map(function (x) {
         return "#" + x.id + " pr-" + x.id + " pr_" + x.id + " pr #" + x.id + " " + (x.title || "") + " " + (x.from || "");
       }))
@@ -437,7 +449,8 @@
         var main = s.stages.filter(isMain);
         if (!s.stages.length) {
           main = [{ name: s.hit ? shortJob(s.hit.job) : s.name, state: s.state, status: s.hit ? s.hit.result : null,
-            ms: s.hit ? s.hit.duration_ms : null, stat: null }];
+            ms: s.hit ? s.hit.duration_ms : null, end: s.hit ? s.hit.start_ms + s.hit.duration_ms : null,
+            whole: true, stat: null }];
         }
         return { no: k + 1, title: s.name, state: s.state, planned: false, runs: s.hit ? [s.hit] : [],
           wait: k && s.hit ? s.hit.wait_ms : null, waitStep: k, liveStep: k, steps: [k],
@@ -456,7 +469,8 @@
       var stepsIn = [];
       var boxes = t.boxes.map(function (b, bi) {
         var s = b.step >= 0 ? steps[b.step] : null;
-        var box = { name: b.name, state: "none", status: null, ms: null, parallel: b.parallel, stat: boxStat(model, p.flow.id, ti, bi) };
+        var box = { name: b.name, state: "none", status: null, ms: null, end: null, parallel: b.parallel,
+          pattern: b.stages || null, stat: boxStat(model, p.flow.id, ti, bi) };
         if (!s) return box;
         if (stepsIn.indexOf(b.step) < 0) stepsIn.push(b.step);
         if (b.step !== lastStep) {
@@ -482,6 +496,8 @@
           box.state = s.state;
           box.status = s.hit.result;
           box.ms = s.hit.duration_ms;
+          box.end = s.hit.start_ms + s.hit.duration_ms;
+          box.whole = true;
           return box;
         }
         var mine = real.filter(function (x) { return fullMatch(b.stages, x.name); });
@@ -494,6 +510,8 @@
         box.state = worst(ran.map(function (x) { return x.state; }));
         box.status = ran.map(function (x) { return x.name + " " + x.status; }).join(", ");
         box.ms = ran.reduce(function (n, x) { return n + (x.ms || 0); }, 0);
+        // when the last of its stages ended
+        box.end = ran.reduce(function (n, x) { return x.end != null && (n == null || x.end > n) ? x.end : n; }, null);
         return box;
       });
       var state = worst(boxes.map(function (b) { return b.state; }));
@@ -514,6 +532,90 @@
     return out;
   }
 
+  /** Whether a box is (a part of) the stage of that name: a configured box by its regex, a stage's box by its name. */
+  function boxCovers(box, stage) {
+    return box.pattern ? fullMatch(box.pattern, stage) : !box.whole && box.name === stage;
+  }
+
+  /**
+   * Where what the builds produced (hit.produced) is listed: per tier, groups { hit, box, stage, kind, items }.
+   * An item goes to the tier of the box that covers a stage it was produced in (the innermost first); one with
+   * no such box (no stage known: an archived artifact; a short stage folded away) to the first tier of its build.
+   */
+  function placeProduced(tiers) {
+    var out = tiers.map(function () { return []; });
+    var seen = [];
+    tiers.forEach(function (t, ti) {
+      if (t.planned) return;
+      t.runs.forEach(function (hit) {
+        if (seen.indexOf(hit) >= 0 || !hit.produced || !hit.produced.length) return;
+        seen.push(hit);
+        hit.produced.forEach(function (item) {
+          var at = ti, box = null;
+          (item.stages || []).some(function (stage) {
+            return tiers.some(function (t2, k2) {
+              if (t2.planned || t2.runs.indexOf(hit) < 0) return false;
+              var b = t2.boxes.filter(function (x) { return (x.hit || hit) === hit && boxCovers(x, stage); })[0];
+              if (!b) return false;
+              at = k2;
+              box = b;
+              return true;
+            });
+          });
+          var stage = box ? box.name : (item.stages || [])[0] || "";
+          var group = out[at].filter(function (g) { return g.hit === hit && g.stage === stage && g.kind === item.kind; })[0];
+          if (!group) {
+            group = { hit: hit, box: box, stage: stage, kind: item.kind, items: [] };
+            out[at].push(group);
+          }
+          group.items.push(item);
+        });
+      });
+    });
+    return out;
+  }
+
+  /** How many names of a kind a tier lists; the rest is "+N more" (their names on hover). */
+  var PRODUCED_SHOWN = 12;
+
+  /** A produced thing: a link to where it is (an http(s) address, or a path under its build), else its name. */
+  function producedItem(root, hit, item) {
+    var url = item.url || "";
+    var e;
+    if (/^https?:\/\//i.test(url)) e = outLink(item.name, url, "cis-h-made__item");
+    else if (/^artifact\//.test(url)) e = link(item.name, runUrl(root, hit.job, hit.number) + url, "cis-h-made__item");
+    else e = el("span", "cis-h-made__item", item.name);
+    e.title = item.name + (url ? "\nOpen where it is" : "");
+    return e;
+  }
+
+  /**
+   * "Produced  rpm · Publish RPM   api-1.4.0-12.ab12cd3.x86_64.rpm  api-stand-…": what the builds of a tier
+   * produced, a row per kind and block. null: nothing.
+   */
+  function producedBlock(root, groups) {
+    if (!groups || !groups.length) return null;
+    var box = el("div", "cis-h-made");
+    groups.forEach(function (g) {
+      var row = el("div", "cis-h-made__row");
+      var head = el("span", "cis-h-made__kind", "Produced " + g.kind + (g.items.length > 1 ? " ×" + g.items.length : ""));
+      head.title = "What " + g.hit.job + " #" + g.hit.number + " produced" +
+        (g.stage ? " in “" + g.stage + "”" : " (found among its archived artifacts or in its log: the stage is not known)");
+      row.appendChild(head);
+      if (g.stage) row.appendChild(el("span", "cis-h-made__by cis-muted", "by " + g.stage));
+      var list = el("span", "cis-h-made__list");
+      g.items.slice(0, PRODUCED_SHOWN).forEach(function (item) { list.appendChild(producedItem(root, g.hit, item)); });
+      if (g.items.length > PRODUCED_SHOWN) {
+        var more = el("span", "cis-h-made__item cis-muted", "+" + (g.items.length - PRODUCED_SHOWN) + " more");
+        more.title = g.items.slice(PRODUCED_SHOWN).map(function (x) { return x.name; }).join("\n");
+        list.appendChild(more);
+      }
+      row.appendChild(list);
+      box.appendChild(row);
+    });
+    return box;
+  }
+
   function runLink(root, hit, cls) {
     var a = link(shortJob(hit.job) + (hit.branch ? " · " + hit.branch : "") + " #" + hit.number,
       runUrl(root, hit.job, hit.number), cls);
@@ -521,15 +623,25 @@
     return a;
   }
 
-  /** A box; with href the whole of it is a link (to the build it is a part of). */
-  function stageBox(s, href) {
+  /**
+   * A box; with href the whole of it is a link (to the build it is a part of). Under its time, when it ended
+   * (s.end): the time alone when that is the day of dayOf (its build's start, written in the tier's head).
+   */
+  function stageBox(s, href, dayOf) {
     var b = el("div", "cis-h-box cis-h-box--" + s.state + (s.parallel ? " cis-h-box--parallel" : ""));
     b.appendChild(stateIcon(s.state));
     b.appendChild(el("span", "cis-h-box__name", s.name));
-    if (s.ms != null) b.appendChild(el("span", "cis-h-box__time", fmtDur(s.ms)));
+    var ended = s.end != null && s.state !== "skip" && s.state !== "none";
+    if (s.ms != null || ended) {
+      var when = el("span", "cis-h-box__when");
+      if (s.ms != null) when.appendChild(el("span", "cis-h-box__time", fmtDur(s.ms)));
+      if (ended) when.appendChild(el("span", "cis-h-box__at", "ended " + fmtClock(s.end, dayOf)));
+      b.appendChild(when);
+    }
     var t = s.name + (s.state === "skip" ? ": this run has no such stage" : s.status ? ": " + s.status : ": not run");
     if (s.parallel) t += " · runs beside the boxes before it";
     if (s.ms != null) t += " · " + fmtDur(s.ms);
+    if (ended) t += "\nEnded " + fmtClock(s.end) + " (your time, " + zoneName(s.end) + ") · " + fmtTime(s.end);
     if (s.stat && s.stat.median_ms != null) t += " · usually " + fmtDur(s.stat.median_ms) + " (median), p90 " + fmtDur(s.stat.p90_ms);
     // what the icon means first: the box's link covers the icon, so its own hover text is not reached
     if (STATE_TEXT[s.state] && s.state !== "skip") t = STATE_TEXT[s.state] + "\n" + t;
@@ -730,7 +842,8 @@
     var shownRuns = v.runs.slice(-PR_BUILDS_SHOWN); // the newest: the ones that led to the merge
     shownRuns.forEach(function (r) {
       var box = stageBox({ name: "Build #" + r.number, state: stateOf(r.result),
-        status: r.result, ms: r.duration_ms });
+        status: r.result, ms: r.duration_ms, end: r.start_ms != null ? r.start_ms + r.duration_ms : null },
+        null, last ? last.start_ms : null);
       var a = link("", runUrl(root, r.job, r.number), "cis-h-box__link");
       a.title = r.job + " #" + r.number + " " + r.result + " · " + fmtTime(r.start_ms);
       a.setAttribute("aria-label", a.title);
@@ -802,6 +915,7 @@
     }
     var pullShown = {};
     var runShown = {};
+    var placed = placeProduced(tiers);
     tiers.forEach(function (t, k) {
       if (k) {
         var prev = tiers[k - 1];
@@ -837,8 +951,10 @@
             res.title = "The build ended with " + hit.result + (t.state === "ok" ? "; none of its stages shows it: see its log" : "");
             g.appendChild(res);
           }
-          var at = clock(hit.start_ms, "cis-h-tier__at");
-          at.title = "Started " + fmtTime(hit.start_ms) + " · ended " + fmtTime(hit.start_ms + hit.duration_ms);
+          var hitEnd = hit.start_ms + hit.duration_ms;
+          var at = el("span", "cis-h-tier__at", fmtClock(hit.start_ms) + " → " + fmtClock(hitEnd, hit.start_ms));
+          at.title = "The build started " + fmtTime(hit.start_ms) + " · ended " + fmtTime(hitEnd) +
+            "\nShown in your time (" + zoneName(hit.start_ms) + ")";
           g.appendChild(at);
           // a configured tier is a part of its builds: their whole time would read as the tier's
           if (!t.configured) g.appendChild(el("span", "cis-h-tier__time", fmtDur(hit.duration_ms)));
@@ -879,7 +995,8 @@
       var row = el("div", "cis-h-boxes");
       t.boxes.forEach(function (x) {
         var of = x.hit || (t.runs.length === 1 ? t.runs[0] : null); // the build the box is a part of
-        row.appendChild(stageBox(x, of && x.state !== "skip" ? runUrl(root, of.job, of.number) : null));
+        row.appendChild(stageBox(x, of && x.state !== "skip" ? runUrl(root, of.job, of.number) : null,
+          of ? of.start_ms : null));
       });
       if (t.folded.length) {
         var more = el("div", "cis-h-box cis-h-box--more", "+" + t.folded.length + " short " + (t.folded.length === 1 ? "stage" : "stages"));
@@ -887,6 +1004,8 @@
         row.appendChild(more);
       }
       tier.appendChild(row);
+      var made = producedBlock(root, placed[k]);
+      if (made) tier.appendChild(made);
       card.appendChild(tier);
     });
     return card;
@@ -1017,8 +1136,13 @@
       if (x.state === "MERGED" && x.closed_ms != null) pullWhen.push([pullName(x) + " merged", x.closed_ms]);
     });
     steps.forEach(function (s) {
-      if (s.hit) whenRow(s.name + " started", s.hit.start_ms, s.index === 0 ? "cis-h-times__row--main" : null);
-      else if (s.live) whenRow(s.name + (s.live.state === "queued" ? " queued" : " started"), s.live.since_ms);
+      if (s.hit) {
+        whenRow(s.name + " started", s.hit.start_ms, s.index === 0 ? "cis-h-times__row--main" : null);
+        // the last step's end is the row "Delivered" / "Ended" below
+        if (s.hit !== c.hits[c.hits.length - 1] || c.status === "waiting") {
+          whenRow(s.name + " ended", s.hit.start_ms + s.hit.duration_ms, "cis-muted");
+        }
+      } else if (s.live) whenRow(s.name + (s.live.state === "queued" ? " queued" : " started"), s.live.since_ms);
     });
     pullWhen.forEach(function (x) { whenRow(x[0], x[1], "cis-muted"); });
     var lastHit = c.hits[c.hits.length - 1];
@@ -1243,8 +1367,8 @@
     var tools = el("div", "cis-h-tools");
     var search = el("input", "jenkins-input cis-search");
     search.type = "search";
-    search.placeholder = "Component, build, PR or commit…";
-    search.title = "A part of any of them. “a + b” finds what has a or b; a version that ends with a commit or a pull request (1.4.0-12.ab12cd3, PR_7.9f8e7d6) is found by that commit or pull request.";
+    search.placeholder = "Component, build, PR, commit or package…";
+    search.title = "A part of any of them (a package or an image a build produced, too). “a + b” finds what has a or b; a version that ends with a commit or a pull request (1.4.0-12.ab12cd3, PR_7.9f8e7d6) is found by that commit or pull request.";
     search.value = state.query;
     tools.appendChild(search);
     var refresh = el("button", "jenkins-button", "↻");

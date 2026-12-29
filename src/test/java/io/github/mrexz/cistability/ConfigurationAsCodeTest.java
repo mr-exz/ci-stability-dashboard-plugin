@@ -76,6 +76,14 @@ class ConfigurationAsCodeTest {
         assertEquals("Pull request", flows.get(0).pullRequestTitle());
         assertEquals(120 * 60_000L, flows.get(0).steps().get(1).waitWarningMs(), "a long wait for the step");
         assertEquals(0, flows.get(0).steps().get(2).waitWarningMs(), "none unless the step says so");
+        assertEquals("rpm", flows.get(0).steps().get(0).producedKind());
+        assertTrue(flows.get(0)
+                .steps()
+                .get(0)
+                .producedLog()
+                .matcher("upload a/b/api-1.rpm -> repo")
+                .find());
+        assertEquals(null, flows.get(0).steps().get(1).producedLog(), "no regex: the log is not read");
         assertTrue(flows.get(0).leadTime().isEnabled());
         assertEquals(240, flows.get(0).leadTime().getCriticalMinutes());
         assertEquals("ci-notifications", flows.get(0).targets().get(0).getChannel());

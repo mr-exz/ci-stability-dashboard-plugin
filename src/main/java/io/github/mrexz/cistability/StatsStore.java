@@ -97,6 +97,16 @@ public final class StatsStore {
                 + " sha TEXT NOT NULL,"
                 + " PRIMARY KEY (job, number, sha))",
         "CREATE INDEX IF NOT EXISTS idx_run_commits_sha ON run_commits(sha)",
+        // what a run produced (packages, images): said by its ciStabilityProduced steps, else its archived artifacts
+        "CREATE TABLE IF NOT EXISTS produced ("
+                + " job TEXT NOT NULL,"
+                + " number INTEGER NOT NULL,"
+                + " idx INTEGER NOT NULL," // position in the run
+                + " kind TEXT NOT NULL," // rpm, image, ...: free text
+                + " name TEXT NOT NULL,"
+                + " url TEXT," // absolute, or relative to the run's URL (artifact/...)
+                + " stages TEXT," // the stages the step ran in, innermost first, one per line; NULL: not known
+                + " PRIMARY KEY (job, number, idx))",
         // pull requests of the tracked multibranch projects, from the SCM server (Bitbucket)
         "CREATE TABLE IF NOT EXISTS pull_requests ("
                 + " project TEXT NOT NULL," // the multibranch project that builds the repository
@@ -359,14 +369,39 @@ public final class StatsStore {
             @NonNull String kind) {}
 
     /**
-     * A run with its stages (empty for a non-Pipeline run), its links to other runs and the commits it built
-     * (its changelog; branch runs only).
+     * Something a run produced: a package, an image.
+     *
+     * @param kind what it is ({@code rpm}, {@code image}, ...): free text, the heading it is listed under
+     * @param url where it is: absolute, or relative to the run's URL ({@code artifact/...}); null: not known
+     * @param stages the stages it was produced in, innermost first; empty: not known (an archived artifact)
+     */
+    public record ProducedRow(
+            @NonNull String job,
+            int number,
+            int idx,
+            @NonNull String kind,
+            @NonNull String name,
+            @CheckForNull String url,
+            @NonNull List<String> stages) {}
+
+    /**
+     * A run with its stages (empty for a non-Pipeline run), its links to other runs, the commits it built
+     * (its changelog; branch runs only) and what it produced.
      */
     public record Recorded(
             @NonNull RunRow run,
             @NonNull List<StageRow> stages,
             @NonNull List<LinkRow> links,
-            @NonNull List<String> commits) {
+            @NonNull List<String> commits,
+            @NonNull List<ProducedRow> produced) {
+        public Recorded(
+                @NonNull RunRow run,
+                @NonNull List<StageRow> stages,
+                @NonNull List<LinkRow> links,
+                @NonNull List<String> commits) {
+            this(run, stages, links, commits, List.of());
+        }
+
         public Recorded(@NonNull RunRow run, @NonNull List<StageRow> stages) {
             this(run, stages, List.of(), List.of());
         }
@@ -443,7 +478,10 @@ public final class StatsStore {
                         "INSERT OR REPLACE INTO links(job,number,to_job,to_number,kind) VALUES (?,?,?,?,?)");
                 PreparedStatement delCommits = c.prepareStatement("DELETE FROM run_commits WHERE job=? AND number=?");
                 PreparedStatement commit =
-                        c.prepareStatement("INSERT OR IGNORE INTO run_commits(job,number,sha) VALUES (?,?,?)")) {
+                        c.prepareStatement("INSERT OR IGNORE INTO run_commits(job,number,sha) VALUES (?,?,?)");
+                PreparedStatement delProduced = c.prepareStatement("DELETE FROM produced WHERE job=? AND number=?");
+                PreparedStatement produced = c.prepareStatement(
+                        "INSERT OR REPLACE INTO produced(job,number,idx,kind,name,url,stages) VALUES (?,?,?,?,?,?,?)")) {
             for (Recorded rec : recorded) {
                 RunRow r = rec.run();
                 run.setString(1, r.job());
@@ -466,6 +504,9 @@ public final class StatsStore {
                     delCommits.setString(1, r.job());
                     delCommits.setInt(2, r.number());
                     delCommits.addBatch();
+                    delProduced.setString(1, r.job());
+                    delProduced.setInt(2, r.number());
+                    delProduced.addBatch();
                 }
             }
             run.executeBatch();
@@ -506,6 +547,20 @@ public final class StatsStore {
                     }
                 }
                 commit.executeBatch();
+                delProduced.executeBatch();
+                for (Recorded rec : recorded) {
+                    for (ProducedRow p : rec.produced()) {
+                        produced.setString(1, p.job());
+                        produced.setInt(2, p.number());
+                        produced.setInt(3, p.idx());
+                        produced.setString(4, p.kind());
+                        produced.setString(5, p.name());
+                        setNullable(produced, 6, p.url());
+                        setNullable(produced, 7, p.stages().isEmpty() ? null : String.join("\n", p.stages()));
+                        produced.addBatch();
+                    }
+                }
+                produced.executeBatch();
             }
             c.commit();
         } catch (SQLException e) {
@@ -637,6 +692,12 @@ public final class StatsStore {
                 if (srcHasTable(c, "run_commits")) {
                     st.executeUpdate("INSERT OR IGNORE INTO main.run_commits(job,number,sha)"
                             + " SELECT job,number,sha FROM src.run_commits");
+                }
+                if (srcHasTable(c, "produced")) {
+                    st.executeUpdate("DELETE FROM main.produced WHERE (job, number) IN"
+                            + " (SELECT DISTINCT job, number FROM src.produced)");
+                    st.executeUpdate("INSERT OR REPLACE INTO main.produced(job,number,idx,kind,name,url,stages)"
+                            + " SELECT job,number,idx,kind,name,url,stages FROM src.produced");
                 }
                 if (srcHasTable(c, "pull_requests")) {
                     st.executeUpdate("INSERT OR REPLACE INTO main.pull_requests SELECT * FROM src.pull_requests");
@@ -807,6 +868,28 @@ public final class StatsStore {
                 ResultSet rs = st.executeQuery("SELECT job,number,to_job,to_number,kind FROM links")) {
             while (rs.next()) {
                 out.add(new LinkRow(rs.getString(1), rs.getInt(2), rs.getString(3), rs.getInt(4), rs.getString(5)));
+            }
+        }
+        return out;
+    }
+
+    /** Everything the stored runs produced, in each run's order. */
+    @NonNull
+    public synchronized List<ProducedRow> allProduced() throws SQLException {
+        List<ProducedRow> out = new ArrayList<>();
+        try (Statement st = connection().createStatement();
+                ResultSet rs = st.executeQuery(
+                        "SELECT job,number,idx,kind,name,url,stages FROM produced ORDER BY job,number,idx")) {
+            while (rs.next()) {
+                String stages = rs.getString(7);
+                out.add(new ProducedRow(
+                        rs.getString(1),
+                        rs.getInt(2),
+                        rs.getInt(3),
+                        rs.getString(4),
+                        rs.getString(5),
+                        rs.getString(6),
+                        stages == null || stages.isEmpty() ? List.of() : List.of(stages.split("\n"))));
             }
         }
         return out;
@@ -1454,6 +1537,7 @@ public final class StatsStore {
             st.executeUpdate("DELETE FROM stages");
             st.executeUpdate("DELETE FROM links");
             st.executeUpdate("DELETE FROM run_commits");
+            st.executeUpdate("DELETE FROM produced");
             st.executeUpdate("DELETE FROM pull_requests");
             st.executeUpdate("DELETE FROM issues");
         }

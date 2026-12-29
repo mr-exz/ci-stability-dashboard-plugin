@@ -439,7 +439,8 @@ final class FlowModel {
 
     /**
      * Adds to every run of the recent chains its stages in pipeline order ({@code name}, {@code status},
-     * {@code duration_ms}): what the History tab draws for a chain. A run without stage data gets an empty list.
+     * {@code start_ms}, {@code duration_ms}): what the History tab draws for a chain. A run without stage data
+     * gets an empty list.
      */
     static void attachStages(@NonNull JSONArray flows, @NonNull List<StatsStore.StageRow> stages) {
         Map<String, JSONObject> hits = new HashMap<>();
@@ -466,10 +467,53 @@ final class FlowModel {
                 JSONObject so = new JSONObject();
                 so.put("name", s.name());
                 so.put("status", s.status());
+                so.put("start_ms", s.startedMs());
                 so.put("duration_ms", s.durationMs());
                 out.add(so);
             }
             e.getValue().put("stages", out);
+        }
+    }
+
+    /**
+     * Adds to the runs of the recent chains what they produced ({@code produced}: {@code kind}, {@code name},
+     * {@code url} when known, {@code stages} it was produced in, innermost first). A run that produced nothing
+     * has no such field.
+     */
+    static void attachProduced(@NonNull JSONArray flows, @NonNull List<StatsStore.ProducedRow> produced) {
+        if (produced.isEmpty()) {
+            return;
+        }
+        Map<String, List<StatsStore.ProducedRow>> byRun = new HashMap<>();
+        for (StatsStore.ProducedRow p : produced) {
+            byRun.computeIfAbsent(key(p.job(), p.number()), x -> new ArrayList<>())
+                    .add(p);
+        }
+        for (Object f : flows) {
+            for (Object c : ((JSONObject) f).getJSONArray("chains")) {
+                for (Object h : ((JSONObject) c).getJSONArray("hits")) {
+                    JSONObject ho = (JSONObject) h;
+                    List<StatsStore.ProducedRow> list = byRun.get(key(ho.getString("job"), ho.getInt("number")));
+                    if (list == null) {
+                        continue;
+                    }
+                    list.sort(Comparator.comparingInt(StatsStore.ProducedRow::idx));
+                    JSONArray out = new JSONArray();
+                    for (StatsStore.ProducedRow p : list) {
+                        JSONObject po = new JSONObject();
+                        po.put("kind", p.kind());
+                        po.put("name", p.name());
+                        if (p.url() != null) {
+                            po.put("url", p.url());
+                        }
+                        JSONArray stages = new JSONArray();
+                        stages.addAll(p.stages());
+                        po.put("stages", stages);
+                        out.add(po);
+                    }
+                    ho.put("produced", out);
+                }
+            }
         }
     }
 
