@@ -121,6 +121,34 @@ class FlowModelTest {
     }
 
     @Test
+    void aRunOfAnotherFlowsChainStartsNoChainOfAFlowThatSkipsThem() {
+        Flow own = new Flow(
+                        "image-change",
+                        "Image change",
+                        List.of(new Flow.Step("Merged & built", Pattern.compile("image-build"), null, ALL)))
+                .except(List.of(FLOW));
+        StatsStore.RunRow c = comp("billing", 1, 300, 20, "SUCCESS");
+        StatsStore.RunRow v = plain("promote-component", 11, 230, 40, "SUCCESS");
+        StatsStore.RunRow promoted = image(5, 180, 15, "SUCCESS"); // its merge commit names the promote run
+        link(v, c, "upstream");
+        link(promoted, v, "changelog");
+        StatsStore.RunRow byHand = image(6, 100, 15, "SUCCESS"); // a pull request of the image itself
+        StatsStore.RunRow other = image(7, 60, 15, "FAILURE");
+        link(other, v, "upstream"); // not the kind that step follows: not a run of that flow
+
+        List<FlowModel.Chain> mine = FlowModel.chains(own, runs, links, 0, NOW);
+        assertEquals(
+                List.of(byHand.number(), other.number()),
+                mine.stream().map(x -> x.hits().get(0).run().number()).toList());
+        assertEquals("delivered", mine.get(0).status(), "one step: built is delivered");
+        assertEquals("delivered", chains().get(0).status(), "the promoted one is still the other flow's");
+        assertEquals(
+                3,
+                FlowModel.chains(own.except(List.of()), runs, links, 0, NOW).size(),
+                "without it every master build starts a chain");
+    }
+
+    @Test
     void measuredFromTheFirstLinkedChain() {
         comp("billing", 1, 10 * 24 * 60, 10, "SUCCESS"); // before the verify job existed: no chain
         comp("api", 1, 9 * 24 * 60, 10, "FAILURE"); // also before: not a failed chain either

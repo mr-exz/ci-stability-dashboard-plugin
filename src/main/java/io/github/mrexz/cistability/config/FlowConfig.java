@@ -36,6 +36,7 @@ public class FlowConfig extends AbstractDescribableImpl<FlowConfig> {
     private String pullRequestTitle;
     private String failed;
     private String ignored;
+    private boolean skipRunsOfOtherFlows;
 
     @DataBoundConstructor
     public FlowConfig(String name) {
@@ -118,6 +119,20 @@ public class FlowConfig extends AbstractDescribableImpl<FlowConfig> {
     @DataBoundSetter
     public void setPullRequestTitle(String pullRequestTitle) {
         this.pullRequestTitle = Util.fixEmptyAndTrim(pullRequestTitle);
+    }
+
+    public boolean isSkipRunsOfOtherFlows() {
+        return skipRunsOfOtherFlows;
+    }
+
+    /**
+     * A run of the first step that continues a chain of another flow (it is a run of a later step of that flow,
+     * linked to its step before) starts no chain of this one. For a flow of the changes made directly where
+     * another flow ends: the image's own pull requests, beside the components promoted into it.
+     */
+    @DataBoundSetter
+    public void setSkipRunsOfOtherFlows(boolean skipRunsOfOtherFlows) {
+        this.skipRunsOfOtherFlows = skipRunsOfOtherFlows;
     }
 
     public String getPassed() {

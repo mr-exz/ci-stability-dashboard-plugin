@@ -5,6 +5,37 @@ Changes go under it; a new version is a new section on top. When it reaches main
 [GitHub Releases](https://github.com/mr-exz/ci-stability-dashboard-plugin/releases) with that section as the
 notes. Versions 2 to 17 were `<commit count>.v<commit hash>`; 18.0.0 is newer than all of them.
 
+## 18.11.0 (2026-12-30)
+
+- Lifecycle, **when the pull request was merged**, in the pyramid (it was only in the *When* block): in the
+  pull request's tier, on its line ("⇢ merged 28 Dec 14:05"), and next to the pull request a later step went
+  through (the image's: "⇢ merged 15:40"). In the viewer's time zone, the whole moment on hover.
+- Lifecycle, **a calmer page**: the pyramid is the builds and their stages only, in smaller boxes (a whole
+  delivery fits a screen); what is about the change moved to the side panel: the pull requests with their
+  branches and commits (were under the title), and the pull request before the merge, as what happened, under the tier's
+  name ("PR Component · PR #75": opened, first green build, merged, each a moment with how long after the
+  opening; its builds, what a green one takes, all of them together; were three big numbers in its tier: CI
+  speed, CI total before merge, Pull request open) with the way to the *Pull requests* tab.
+- Flows, **only its own runs** (`skipRunsOfOtherFlows: true`; System form: *Only its own runs*): a run of the
+  flow's first step that continues a chain of another flow (it is a run of a later step of that flow, linked by
+  that step's link kinds to a job of the step before) starts no chain of this one, and the pull request it
+  merged is not one of the flow's. For a second flow of the changes made directly where the first one ends:
+
+  ```yaml
+  flows:
+    - name: "Component to image"      # component build -> promote -> image-build on master
+      steps: [...]
+    - name: "Image change"            # the image's own pull requests: the master image builds no promotion merged
+      skipRunsOfOtherFlows: true
+      steps:
+        - name: "Merged & built"
+          jobs: "image-build"
+          branches: "master"
+  ```
+
+  Both are in the Lifecycle list; the second has the image's pull request (its builds, when it was merged) above
+  its master build.
+
 ## 18.10.0 (2026-12-29)
 
 - Lifecycle, **when each block ended**: every box of the pyramid has, under its time, when it ended ("ended

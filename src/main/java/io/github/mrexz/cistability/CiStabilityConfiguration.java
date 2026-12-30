@@ -271,6 +271,7 @@ public class CiStabilityConfiguration extends GlobalConfiguration {
     static List<Flow> buildFlows(@NonNull List<FlowConfig> flows) {
         List<Flow> out = new ArrayList<>();
         Set<String> ids = new HashSet<>();
+        Set<String> ownRunsOnly = new HashSet<>(); // the ids of the flows that skip the runs of the other flows
         for (FlowConfig fc : flows) {
             if (fc.getName() == null) {
                 continue;
@@ -309,6 +310,9 @@ public class CiStabilityConfiguration extends GlobalConfiguration {
                         buildPyramid(fc, steps),
                         fc.results(),
                         fc.getPullRequestTitle()));
+                if (fc.isSkipRunsOfOtherFlows()) {
+                    ownRunsOnly.add(id);
+                }
             } catch (PatternSyntaxException e) {
                 LOGGER.log(Level.WARNING, "CI stability: flow ''{0}'' skipped, bad regex: {1}", new Object[] {
                     fc.getName(), e.getMessage()
@@ -316,6 +320,12 @@ public class CiStabilityConfiguration extends GlobalConfiguration {
                 ActivityLog.warning(
                         "configuration", "flow '" + fc.getName() + "' skipped, bad regex: " + e.getMessage());
             }
+        }
+        if (!ownRunsOnly.isEmpty()) {
+            // the flows a run can belong to first: the ones that take every run of their first step
+            List<Flow> others =
+                    out.stream().filter(f -> !ownRunsOnly.contains(f.id())).toList();
+            out.replaceAll(f -> ownRunsOnly.contains(f.id()) ? f.except(others) : f);
         }
         return out;
     }

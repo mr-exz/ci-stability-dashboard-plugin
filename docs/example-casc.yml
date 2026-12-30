@@ -151,3 +151,9 @@ unclassified:
         notify:                                            # where the flow's alerts go
           - connection: "acme-mattermost"
             channel: "ci-notifications"
+      - name: "Image change"                               # the image's own pull requests, beside the promoted components
+        skipRunsOfOtherFlows: true                         # a master image build a promotion merged is not one of these
+        steps:
+          - name: "Merged & built"
+            jobs: "image-build"
+            branches: "master"
