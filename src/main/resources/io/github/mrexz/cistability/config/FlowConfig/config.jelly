@@ -6,6 +6,10 @@
   <f:entry title="Steps" description="In order. A chain starts at a run of the first step and follows the run links to the next steps.">
     <f:repeatableProperty field="steps" add="Add step" header="Step"/>
   </f:entry>
+  <f:entry title="Only its own runs" field="skipRunsOfOtherFlows"
+           description="A run of the first step that continues a chain of another flow (a run of a later step of that flow, linked to its step before) starts no chain of this one. For the changes made directly where another flow ends, e.g. the image's own pull requests beside the components promoted into it.">
+    <f:checkbox/>
+  </f:entry>
   <f:advanced title="What a run's result means">
     <f:entry title="Passed" field="passed"
              description="Results with which a run passes its step, comma-separated: the chain goes on and the change can be delivered. E.g. SUCCESS, UNSTABLE when an unstable build still delivers. Empty: SUCCESS (it always passes).">

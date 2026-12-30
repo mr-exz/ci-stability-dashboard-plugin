@@ -135,6 +135,7 @@ final class FeatureModel {
             incoming.computeIfAbsent(key(l.toJob(), l.toNumber()), k -> new ArrayList<>())
                     .add(l);
         }
+        Map<String, List<StatsStore.LinkRow>> outgoing = flow.except().isEmpty() ? Map.of() : FlowModel.outgoing(links);
         Map<String, Set<String>> commitsOf = new HashMap<>();
         for (StatsStore.CommitRow c : data.commits()) {
             commitsOf
@@ -154,6 +155,9 @@ final class FeatureModel {
                 continue;
             }
             StatsStore.RunRow run = open ? null : firstRun(pr, firstRuns.get(pr.project()), commitsOf);
+            if (run != null && FlowModel.ofAnotherFlow(flow, run, outgoing)) {
+                continue; // merged by another flow's chain (a promotion): that flow's change, not one of this
+            }
             FlowModel.Chain chain = run == null ? null : FlowModel.follow(flow, run, byKey, incoming, nowMs);
             out.add(feature(flow, pr, issuesOf(pr, data), chain, nowMs));
         }

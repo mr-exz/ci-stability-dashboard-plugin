@@ -2093,3 +2093,140 @@ a.cis-h-long {
   font-size: 0.8rem;
   overflow-wrap: anywhere;
 }
+
+/* when a pull request was merged: on its line in the pyramid (its own tier, a later step's pull request) */
+.cis-h-merged {
+  flex: none;
+  color: var(--cis-ok);
+  font-weight: 600;
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cis-h-tier__sub > .cis-h-merged { margin-left: 0.5rem; }
+
+/* the pyramid, compact: the boxes are the builds and stages, what is about the change is in the side panel */
+.cis-h-tier { padding: 0.5rem 0.75rem 0.6rem; }
+.cis-h-tier__head { margin-bottom: 0.4rem; }
+.cis-h-tier__sub { margin: -0.15rem 0 0.45rem; }
+.cis-h-boxes { gap: 0.35rem 1.3rem; }
+.cis-h-box {
+  min-height: 1.75rem;
+  padding: 0.15rem 0.5rem;
+  border-width: 1px;
+  border-left-width: 3px;
+  font-size: 0.82rem;
+}
+.cis-h-box + .cis-h-box::before { left: -1.1rem; }
+.cis-h-box__when { line-height: 1.15; }
+.cis-h-box__time { font-size: 0.74rem; }
+.cis-h-box__at { font-size: 0.7rem; }
+.cis-h-join { height: 1.15rem; }
+.cis-h-join__wait { top: 0; }
+.cis-h-join__wait.cis-h-long { top: -0.1rem; }
+.cis-h-made { margin-top: 0.45rem; padding-top: 0.35rem; }
+.cis-h-panel a.cis-h-times__sub { display: block; margin-top: 0.2rem; }
+
+/* between two tiers: one arrow in the middle, in the colour of the tier above, the wait beside it */
+.cis-h-join,
+.cis-h-join--none,
+.cis-h-join--run,
+.cis-h-join--queue,
+.cis-h-join--next {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: center;
+  height: 1.3rem;
+  margin-left: 0;
+  border-left: 0;
+}
+.cis-h-join::after { content: none; }
+.cis-h-join::before {
+  content: "↓";
+  color: var(--cis-none);
+  font-size: 0.95rem;
+  line-height: 1;
+}
+.cis-h-join--ok::before { color: var(--cis-ok); }
+.cis-h-join--fail::before { color: var(--cis-fail); }
+.cis-h-join--warn::before { color: var(--cis-warn); }
+/* the wait before the tier below: at the right, under the builds' times; the middle has the arrow alone */
+.cis-h-join__wait,
+.cis-h-join__wait.cis-h-long {
+  position: absolute;
+  left: auto;
+  right: 0.75rem;
+  top: 50%;
+  transform: translateY(-50%);
+}
+/* a box that runs beside the ones before it: the same box, "∥" before it where the others have an arrow */
+.cis-h-box--parallel {
+  border-style: solid;
+  box-shadow: none;
+}
+.cis-h-box + .cis-h-box--parallel::before {
+  content: "∥";
+  left: -0.95rem;
+}
+/* a long wait between two tiers: small enough to stay inside the gap, it must not cover the tiers */
+.cis-h-join__wait.cis-h-long {
+  padding: 0 0.45rem;
+  border-radius: 0.6rem;
+  font-size: 0.72rem;
+  line-height: 1.05rem;
+}
+
+/* a tier's build: when it ran and how long, as one block */
+.cis-h-tier__when {
+  display: inline-flex;
+  gap: 0.5rem;
+  align-items: baseline;
+  padding: 0.05rem 0.45rem;
+  border: 1px solid var(--cis-line);
+  border-radius: 0.3rem;
+  white-space: nowrap;
+}
+.cis-h-tier__when .cis-h-tier__time::before {
+  content: "·";
+  margin-right: 0.5rem;
+  color: var(--text-color-secondary, #666);
+  font-weight: 400;
+}
+.cis-h-tier__when .cis-h-tier__time:first-child::before { content: none; }
+
+/* the pull request's tier: drawn as the tiers of the flow's steps */
+.cis-h-tier--pr { background: var(--card-background, var(--background, #fff)); }
+
+/* a delivered process: what it delivered, in the box on top of the panel */
+.cis-h-now__made {
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 0.85rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* the pull request's times in the panel: rows as the others, a little apart (each may have a note under it) */
+.cis-h-times--pr { margin-top: 0.3rem; gap: 0.1rem; }
+.cis-h-times--pr .cis-h-times__row { margin-top: 0.25rem; }
+
+/* a box that runs beside the ones before it: a purple edge, "in parallel" in it, "+" before it (not an arrow) */
+.cis-h-box--parallel { border-left-color: #8a63d2; }
+.cis-h-box + .cis-h-box--parallel::before {
+  content: "+";
+  left: -0.95rem;
+  color: #8a63d2;
+  font-size: 1rem;
+  font-weight: 700;
+}
+/* tighter than the others: the mark must not push the box to the next line */
+.cis-h-box--parallel { gap: 0.3rem; padding-right: 0.4rem; }
+.cis-h-box__par {
+  padding: 0 0.3rem;
+  border-radius: 0.6rem;
+  background: color-mix(in srgb, #8a63d2 18%, transparent);
+  color: #6b46c1;
+  font-size: 0.68rem;
+  font-weight: 600;
+  white-space: nowrap;
+}

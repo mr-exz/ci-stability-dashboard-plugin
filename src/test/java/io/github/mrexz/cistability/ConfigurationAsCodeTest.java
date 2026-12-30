@@ -68,7 +68,9 @@ class ConfigurationAsCodeTest {
         assertEquals(1, sections.get(0).targets().size());
 
         List<Flow> flows = c.flows();
-        assertEquals(1, flows.size());
+        assertEquals(2, flows.size());
+        assertEquals(List.of(), flows.get(0).except());
+        assertEquals(List.of(flows.get(0)), flows.get(1).except(), "the image's own changes: not the promoted ones");
         assertEquals(
                 List.of("Merged & built", "Verified", "Published"),
                 flows.get(0).steps().stream().map(Flow.Step::name).toList());
@@ -169,7 +171,8 @@ class ConfigurationAsCodeTest {
         CascYaml.apply(exported);
         assertEquals(3, c.getViews().size(), "replaced, not merged");
         assertEquals("Components", c.getViews().get(0).getName());
-        assertEquals(1, c.getFlows().size());
+        assertEquals(2, c.getFlows().size());
+        assertTrue(c.getFlows().get(1).isSkipRunsOfOtherFlows(), "the option travels with the export");
         assertEquals(exported, CascYaml.export(), "stable");
     }
 

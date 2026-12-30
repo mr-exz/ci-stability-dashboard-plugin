@@ -18,6 +18,8 @@ import java.util.regex.Pattern;
  * @param pyramid how the History tab draws a chain of the flow; empty: a tier per step, a box per stage
  * @param pullRequestTitle the title of the tier of a chain's pull request (its own builds, before the first
  *     step) in the Lifecycle tab; null: "Pull request validation"
+ * @param except the other flows whose runs start no chain of this one ({@link #continues}); empty: every run of
+ *     the first step starts a chain
  */
 public record Flow(
         @NonNull String id,
@@ -27,7 +29,51 @@ public record Flow(
         @NonNull List<NotifyTarget> targets,
         @NonNull List<Tier> pyramid,
         @NonNull Results results,
-        @CheckForNull String pullRequestTitle) {
+        @CheckForNull String pullRequestTitle,
+        @NonNull List<Flow> except) {
+
+    /** A flow every run of its first step starts a chain of. */
+    public Flow(
+            @NonNull String id,
+            @NonNull String title,
+            @NonNull List<Step> steps,
+            @NonNull LeadTimeRule leadTime,
+            @NonNull List<NotifyTarget> targets,
+            @NonNull List<Tier> pyramid,
+            @NonNull Results results,
+            @CheckForNull String pullRequestTitle) {
+        this(id, title, steps, leadTime, targets, pyramid, results, pullRequestTitle, List.of());
+    }
+
+    /** This flow, not starting a chain at a run that continues a chain of one of {@code others}. */
+    @NonNull
+    public Flow except(@NonNull List<Flow> others) {
+        return new Flow(id, title, steps, leadTime, targets, pyramid, results, pullRequestTitle, List.copyOf(others));
+    }
+
+    /**
+     * Whether a run continues a chain of one of the {@link #except} flows: it is a run of a later step of such a
+     * flow and is linked, by that step's link kinds, to a job of the step before ({@code from}: the links of the
+     * run to the runs it came from). Such a run is that flow's, it starts no chain here: the image build a
+     * promotion merged is not a change of the image made by hand.
+     */
+    boolean continues(@NonNull StatsStore.RunRow r, @NonNull List<StatsStore.LinkRow> from) {
+        for (Flow other : except) {
+            for (int k = 1; k < other.steps().size(); k++) {
+                Step step = other.steps().get(k);
+                if (!step.takes(r)) {
+                    continue;
+                }
+                Step before = other.steps().get(k - 1);
+                for (StatsStore.LinkRow l : from) {
+                    if (step.linkBy().contains(l.kind()) && before.takesJob(l.toJob())) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
 
     /** A flow whose pull request tier has the default title. */
     public Flow(

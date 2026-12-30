@@ -631,6 +631,8 @@
     var b = el("div", "cis-h-box cis-h-box--" + s.state + (s.parallel ? " cis-h-box--parallel" : ""));
     b.appendChild(stateIcon(s.state));
     b.appendChild(el("span", "cis-h-box__name", s.name));
+    // runs beside the boxes before it, not after them: said in the box, the arrow before it is replaced
+    if (s.parallel) b.appendChild(el("span", "cis-h-box__par", "∥ parallel"));
     var ended = s.end != null && s.state !== "skip" && s.state !== "none";
     if (s.ms != null || ended) {
       var when = el("span", "cis-h-box__when");
@@ -745,6 +747,18 @@
     return e;
   }
 
+  /**
+   * "merged 14:05": when a pull request was merged, by whom on hover. null: not merged (or not known when).
+   * sameDayAs: a moment whose date is already written nearby.
+   */
+  function mergedMark(pr, sameDayAs) {
+    if (!pr || pr.state !== "MERGED" || pr.closed_ms == null) return null;
+    var e = el("span", "cis-h-merged", "⇢ merged " + fmtClock(pr.closed_ms, sameDayAs));
+    e.title = "The pull request was merged " + fmtTime(pr.closed_ms) +
+      "\nShown in your time (" + zoneName(pr.closed_ms) + ")";
+    return e;
+  }
+
   /** How many of a pull request's own builds the pyramid draws as boxes. */
   var PR_BUILDS_SHOWN = 3;
 
@@ -772,15 +786,6 @@
     };
   }
 
-  function fact(label, value, note, cls, help) {
-    var box = el("div", "cis-h-fact" + (cls ? " " + cls : ""));
-    box.appendChild(el("div", "cis-h-label", label));
-    box.appendChild(el("div", "cis-h-fact__value", value));
-    if (note) box.appendChild(el("div", "cis-h-fact__note", note));
-    if (help) C.tip(box.firstChild, help);
-    return box;
-  }
-
   /** "open 2d 4h (coding 6h, review 1d 22h)": the pull request's own time, in Bitbucket. */
   function prTimeText(f) {
     var ph = f.phases || [];
@@ -791,8 +796,8 @@
   }
 
   /**
-   * What happened before the chain: the pull request. Its validation by Jenkins (its own builds) as boxes, and
-   * its time in Bitbucket as grey text with the way to the Pull requests tab: that time is not CI time.
+   * What happened before the chain: the pull request, with its validation by Jenkins (its own builds) as boxes.
+   * Its times (CI speed, CI total, open in Bitbucket) are in the side panel (prTimes).
    */
   function prTier(model, p, root, opts) {
     var f = p.feature;
@@ -810,8 +815,18 @@
       var a0 = link(shortJob(last.job).split("/").slice(0, 2).join("/") + " · PR-" + f.pr.id + " #" + last.number,
         runUrl(root, last.job, last.number), "cis-h-tier__run");
       a0.title = last.job + " #" + last.number + " " + last.result;
-      thMeta.appendChild(a0);
-      thMeta.appendChild(clock(last.start_ms, "cis-h-tier__at", "The last build of the pull request started"));
+      var g0 = el("span", "cis-h-tier__build");
+      g0.appendChild(a0);
+      // when and how long, as one block: as the tiers of the flow's steps
+      var lastEnd = last.start_ms + last.duration_ms;
+      var when0 = el("span", "cis-h-tier__when");
+      var at0 = el("span", "cis-h-tier__at", fmtClock(last.start_ms) + " → " + fmtClock(lastEnd, last.start_ms));
+      at0.title = "The last build of the pull request started " + fmtTime(last.start_ms) + " · ended " + fmtTime(lastEnd) +
+        "\nShown in your time (" + zoneName(last.start_ms) + ")";
+      when0.appendChild(at0);
+      when0.appendChild(el("span", "cis-h-tier__time", fmtDur(last.duration_ms)));
+      g0.appendChild(when0);
+      thMeta.appendChild(g0);
     }
     th.appendChild(thMeta);
     tier.appendChild(th);
@@ -820,21 +835,9 @@
     prl.title = f.pr.title + (f.pr.url ? "\nOpen the pull request" : "");
     prSub.appendChild(prl);
     addAbout(prSub, f.pr);
+    var prMerged = mergedMark(f.pr);
+    if (prMerged) prSub.appendChild(prMerged);
     tier.appendChild(prSub);
-    // three different times, side by side: one number for all of them would read as "CI takes 10 hours"
-    var facts = el("div", "cis-h-facts");
-    facts.appendChild(fact("CI speed", pf.speed != null ? fmtDur(pf.speed) : "–",
-      !v.builds ? "no build stored" : pf.speedPassed
-        ? "the build that passed" + (v.passed > 1 ? " · median of " + v.passed + " passed: " + fmtDur(v.passed_median_ms) : "")
-        : "the last build (none passed)",
-      null, "How long one validation build of this pull request takes: its last build that passed."));
-    facts.appendChild(fact("CI total before merge", pf.total != null ? fmtDur(pf.total) : "–",
-      v.builds ? v.builds + (v.builds === 1 ? " build" : " builds") + (v.failed ? ", " + v.failed + " failed" : "") : null,
-      null, "The build time of every build of this pull request together, failed and repeated ones included: what CI spent on it."));
-    facts.appendChild(fact("Pull request open", fmtDur(pf.open) + (pf.stillOpen ? " so far" : ""),
-      prTimeText(f) || null, "cis-h-fact--muted",
-      "From Bitbucket (read every few minutes and stored): from the pull request's opening to its merge. Not CI time."));
-    tier.appendChild(facts);
     var row = el("div", "cis-h-boxes");
     if (!v.builds) {
       row.appendChild(stageBox({ name: "No build of PR #" + f.pr.id + " is stored", state: "none", status: null, ms: null }));
@@ -854,21 +857,6 @@
       row.insertBefore(el("div", "cis-h-box cis-h-box--more", "+" + (v.builds - shownRuns.length) + " earlier"), row.firstChild);
     }
     tier.appendChild(row);
-    var note = el("p", "cis-h-tier__note");
-    if (v.first_green_ms != null) {
-      note.appendChild(document.createTextNode("First passed build " + fmtDur(v.first_green_ms) + " after the pull request was opened. "));
-    }
-    note.appendChild(el("span", "cis-muted", "The pull request's phases and reviewers' time: "));
-    var go = el("a", null, (C.tabLabel ? C.tabLabel("prs") : "Pull requests") + " tab →");
-    go.href = "#";
-    go.title = "The pull request's phases and its time in review";
-    go.addEventListener("click", function (e) {
-      e.preventDefault();
-      C.savePref("page", "prs");
-      opts.reload();
-    });
-    note.appendChild(go);
-    tier.appendChild(note);
     return tier;
   }
 
@@ -903,8 +891,6 @@
     if (p.author) sub.appendChild(document.createTextNode(" · " + p.author));
     h2.appendChild(sub);
     titles.appendChild(h2);
-    var prs = pullLines(p);
-    if (prs) titles.appendChild(prs);
     head.appendChild(titles);
     card.appendChild(head);
 
@@ -938,6 +924,7 @@
       if (t.planned) {
         meta.appendChild(el("span", "cis-h-pill cis-h-pill--planned", "planned"));
       } else if (t.runs.length) {
+        var lastWhen = null; // the block of the last build named here: the tier's own time goes into it
         t.runs.forEach(function (hit) {
           // a build that spans several tiers is named in the first of them: the same link twice reads as two builds
           var runKey = hit.job + "#" + hit.number;
@@ -955,15 +942,24 @@
           var at = el("span", "cis-h-tier__at", fmtClock(hit.start_ms) + " → " + fmtClock(hitEnd, hit.start_ms));
           at.title = "The build started " + fmtTime(hit.start_ms) + " · ended " + fmtTime(hitEnd) +
             "\nShown in your time (" + zoneName(hit.start_ms) + ")";
-          g.appendChild(at);
+          // when and how long, as one block: "30 Dec 15:25 → 15:28 · 2m 53s"
+          var when = el("span", "cis-h-tier__when");
+          when.appendChild(at);
           // a configured tier is a part of its builds: their whole time would read as the tier's
-          if (!t.configured) g.appendChild(el("span", "cis-h-tier__time", fmtDur(hit.duration_ms)));
+          if (!t.configured) when.appendChild(el("span", "cis-h-tier__time", fmtDur(hit.duration_ms)));
+          g.appendChild(when);
+          lastWhen = when;
           meta.appendChild(g);
         });
         if (t.configured && t.ms != null) {
           var sum = el("span", "cis-h-tier__time", fmtDur(t.ms));
           sum.title = "The time of this tier's boxes together (not the ones that run beside the others)";
-          meta.appendChild(sum);
+          if (lastWhen) lastWhen.appendChild(sum);
+          else {
+            var own = el("span", "cis-h-tier__when");
+            own.appendChild(sum);
+            meta.appendChild(own);
+          }
         }
       } else if (t.next && t.live) {
         meta.appendChild(liveLink(model, root, t.live, "cis-h-tier__run", p.flow, t.liveStep));
@@ -989,6 +985,8 @@
           var ps = el("div", "cis-h-tier__sub");
           ps.appendChild(pullLink(x, null, true));
           addAbout(ps, x);
+          var xm = mergedMark(x, t.runs.length ? t.runs[0].start_ms : null);
+          if (xm) ps.appendChild(xm);
           tier.appendChild(ps);
         });
       }
@@ -1037,16 +1035,82 @@
       all.filter(function (b) { return b.state === "warn" || b.state === "abort"; })[0] || null;
   }
 
+  /**
+   * The pull request before the merge, for the side panel, as what happened: opened, first green build, merged
+   * (moments, with how long after the opening), then its builds: how many, what a green one takes, all together.
+   */
+  function prTimes(model, p, opts) {
+    var f = p.feature, pf = prFacts(model, f), v = pf.v, pr = f.pr;
+    var box = el("div", "cis-h-times cis-h-times--pr");
+    function row(label, value, note, help) {
+      var r = el("div", "cis-h-times__row");
+      r.appendChild(el("span", null, label));
+      r.appendChild(typeof value === "string" ? el("span", "cis-h-mono", value) : value);
+      box.appendChild(r);
+      var sub = note ? el("div", "cis-muted cis-h-times__sub", note) : null;
+      if (sub) box.appendChild(sub);
+      // what the row means, on hover: of the row and of the note under it
+      if (help) { r.title = help; if (sub) sub.title = help; }
+    }
+    row("Opened", clock(pr.created_ms), null, "When the pull request was created in Bitbucket.");
+    if (v.first_green_ms != null) {
+      row("First green build", clock(pr.created_ms + v.first_green_ms), fmtDur(v.first_green_ms) + " after it was opened",
+        "When the first build of the pull request that passed ended, and how long after the pull request was created.");
+    }
+    if (pf.stillOpen) {
+      row("Still open", fmtDur(pf.open), null, "How long the pull request has existed in Bitbucket so far. Not build time.");
+    } else {
+      row(pr.state === "MERGED" ? "Merged" : "Closed", clock(pr.closed_ms), fmtDur(pf.open) + " after it was opened",
+        "When the pull request was merged in Bitbucket, and how long it existed until then. Not build time.");
+    }
+    row("Builds", !v.builds ? "none stored" : v.builds + (v.failed ? " · " + v.failed + " failed" : ""), null,
+      "How many builds of this pull request Jenkins ran (the boxes of its tier are the newest of them).");
+    if (v.builds) {
+      var many = pf.speedPassed && v.passed > 1;
+      row(pf.speedPassed ? "A green build takes" : "The last build took",
+        fmtDur(many ? v.passed_median_ms : pf.speed),
+        many ? "median of its " + v.passed + " green builds; the last one " + fmtDur(pf.speed) : !pf.speedPassed ? "none of its builds passed" : null,
+        "How long one build of this pull request runs.");
+      if (v.builds > 1) {
+        row("All builds, CI time", fmtDur(pf.total), null,
+          "Every build of this pull request added up, failed and repeated ones included: what CI spent on it before the merge.");
+      }
+    }
+    var go = el("a", "cis-h-times__sub", "Phases and review time: " + (C.tabLabel ? C.tabLabel("prs") : "Pull requests") + " tab →");
+    go.href = "#";
+    go.addEventListener("click", function (e) {
+      e.preventDefault();
+      C.savePref("page", "prs");
+      opts.reload();
+    });
+    box.appendChild(go);
+    return box;
+  }
+
   /** The right panel: the selected process, where it is, its steps, links, and its stage times. */
-  function panel(model, p, steps, tiers, root, redraw) {
+  function panel(model, p, steps, tiers, root, redraw, opts) {
     var c = p.chain;
     var box = el("aside", "cis-h-panel");
-    // the name, status, author and pull requests of the process are the title beside this panel: not repeated
+    // the name, status and author of the process are the title beside this panel: not repeated
     var cur = currentStep(steps, p);
     var now = el("div", "cis-h-now cis-h-now--" + (STATUS[statusKey(p)] || STATUS.stopped).cls);
-    now.appendChild(el("div", "cis-h-label", c.status === "failed" ? "Failed at" : c.status === "waiting" ? "Current step" : "Last step"));
+    var done = c.status === "delivered";
+    now.appendChild(el("div", "cis-h-label", c.status === "failed" ? "Failed at" : c.status === "waiting" ? "Current step" : done ? "Delivered" : "Last step"));
     var line = el("div", "cis-h-now__line");
-    line.appendChild(el("b", null, cur.name));
+    // a delivered process: what it delivered (the image, else whatever its last build produced), not its last step's name
+    var lastRun = c.hits[c.hits.length - 1];
+    var made = done && lastRun.produced ? lastRun.produced : [];
+    var images = made.filter(function (x) { return x.kind === "image"; });
+    made = (images.length ? images : made).slice(0, 2);
+    if (made.length) {
+      made.forEach(function (item) {
+        var m = el("div", "cis-h-now__made");
+        m.appendChild(producedItem(root, lastRun, item));
+        line.appendChild(m);
+      });
+    } else {
+      line.appendChild(el("b", null, cur.name));
+    }
     var prevEnd = c.hits.length ? c.hits[c.hits.length - 1].start_ms + c.hits[c.hits.length - 1].duration_ms : c.start_ms;
     var curTime = el("span", "cis-h-mono", cur.hit ? fmtDur(cur.hit.duration_ms)
       : cur.live ? liveText(model, cur.live) : "waiting " + fmtDur(Math.max(0, model.generated_ms - prevEnd)));
@@ -1056,7 +1120,15 @@
     }
     now.appendChild(line);
     var curLine = el("div", "cis-h-now__time");
-    curLine.appendChild(curTime);
+    if (done) {
+      // when it was delivered and how long that took: what a delivered change is asked about
+      curLine.appendChild(clock(lastRun.start_ms + lastRun.duration_ms, "cis-h-mono", "Delivered"));
+      var took = el("span", null, " · " + fmtDur(elapsed(model, p)) + " after the merge");
+      took.title = "From the start of the first step's build to the end of the last: build time and waits together.";
+      curLine.appendChild(took);
+    } else {
+      curLine.appendChild(curTime);
+    }
     now.appendChild(curLine);
     if (cur.hit) {
       now.appendChild(link(cur.hit.job + " #" + cur.hit.number, runUrl(root, cur.hit.job, cur.hit.number), "cis-h-mono cis-h-now__run"));
@@ -1088,17 +1160,30 @@
       if (title) r.title = title;
       times.appendChild(r);
     }
-    // the pull request's own times (CI speed, total, open) are in its tier of the pyramid
     timeRow("Build time after the merge", fmtDur(ci.chain), "cis-h-times__row--main",
       "The build time of the runs of the flow's steps together; the waits between them are not counted.");
-    timeRow(c.status === "waiting" ? "Since the merge, so far" : "From the merge to the end", fmtDur(elapsed(model, p)), null,
-      "From the start of the first step's build: build time and waits together.");
+    // a delivered process says it in the box above
+    if (!done) {
+      timeRow(c.status === "waiting" ? "Since the merge, so far" : "From the merge to the end", fmtDur(elapsed(model, p)), null,
+        "From the start of the first step's build: build time and waits together.");
+    } else {
+      timeRow("Waiting between the builds", fmtDur(Math.max(0, elapsed(model, p) - ci.chain)), null,
+        "From the merge to the delivery, without the build time: queues and waits between the steps.");
+    }
     box.appendChild(times);
+
+    // the pull request's builds and time, before the merge: beside the times after it
+    if (p.feature) {
+      // named as its tier in the pyramid ("PR Component"): the same thing, its times
+      box.appendChild(el("h3", null, (p.flow.pr_title || "Pull request") + " · PR #" + p.feature.pr.id));
+      box.appendChild(prTimes(model, p, opts));
+    }
 
     box.appendChild(el("h3", null, "Process progress"));
     var prog = el("div", "cis-h-progress");
     steps.forEach(function (s) {
-      var row = el("div", "cis-h-progress__row" + (s === cur ? " cis-h-progress__row--on" : ""));
+      // outlined: the step a process waits at or failed at; a delivered one is at no step, all of them are done
+      var row = el("div", "cis-h-progress__row" + (s === cur && c.status !== "delivered" ? " cis-h-progress__row--on" : ""));
       row.appendChild(stateIcon(s.state));
       var what = el("span", "cis-h-progress__what");
       what.appendChild(s.hit ? link(s.name, runUrl(root, s.hit.job, s.hit.number)) : el("span", null, s.name));
@@ -1119,6 +1204,12 @@
     });
     box.appendChild(prog);
 
+    // what is about the change, not its builds: the pull requests
+    var prs = pullLines(p);
+    if (prs) {
+      box.appendChild(el("h3", null, p.pulls.length + (p.feature ? 1 : 0) > 1 ? "Pull requests" : "Pull request"));
+      box.appendChild(prs);
+    }
     box.appendChild(el("h3", null, "When"));
     var when = el("div", "cis-h-times");
     var whenRows = [];
@@ -1419,7 +1510,7 @@
       grid.appendChild(sidebar(model, all, shown, redraw));
       if (sel) {
         grid.appendChild(pyramid(model, sel, tiers, opts.root, opts));
-        grid.appendChild(panel(model, sel, steps, tiers, opts.root, redraw));
+        grid.appendChild(panel(model, sel, steps, tiers, opts.root, redraw, opts));
       } else {
         grid.appendChild(el("p", "cis-muted cis-h-main", "Nothing matches the filters."));
       }

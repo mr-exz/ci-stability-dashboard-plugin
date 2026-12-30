@@ -229,6 +229,25 @@ the header and the side panel, and the search finds it. A pull request is always
 - whose build is linked with a run of the process: by it, to it, or by a run that also links to that run (a test
   run the step started, with the pull request's build as a parameter).
 
+### Changes that do not come through the flow
+
+A flow starts at its first step. What is changed directly where it ends (a pull request of the image itself,
+not a component promoted into it) is a second flow whose first step is that job, with
+`skipRunsOfOtherFlows: true` (*Only its own runs*): a run that continues a chain of another flow (a run of a
+later step of that flow, linked to its step before) starts no chain of this one.
+
+```yaml
+- name: "Image change"
+  skipRunsOfOtherFlows: true          # the master image builds a promotion merged stay in "Component to image"
+  steps:
+    - name: "Merged & built"
+      jobs: "image-build"
+      branches: "master"
+```
+
+Its processes are in the same Lifecycle list, with the image's pull request (its builds, when it was merged)
+above the master build.
+
 ### What a build produced
 
 The Lifecycle tab lists under a tier what its builds produced: `Produced rpm ×2 · by Publish RPM ·

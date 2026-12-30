@@ -104,6 +104,24 @@ final class FlowModel {
         return out;
     }
 
+    /** Links by the run they come from ({@code job#number}): the runs it is linked to. */
+    @NonNull
+    static Map<String, List<StatsStore.LinkRow>> outgoing(@NonNull List<StatsStore.LinkRow> links) {
+        Map<String, List<StatsStore.LinkRow>> out = new HashMap<>();
+        for (StatsStore.LinkRow l : links) {
+            out.computeIfAbsent(key(l.job(), l.number()), k -> new ArrayList<>())
+                    .add(l);
+        }
+        return out;
+    }
+
+    /** Whether a run of the flow's first step starts no chain of it: it continues one of another flow. */
+    static boolean ofAnotherFlow(
+            @NonNull Flow flow, @NonNull StatsStore.RunRow r, @NonNull Map<String, List<StatsStore.LinkRow>> outgoing) {
+        return !flow.except().isEmpty()
+                && flow.continues(r, outgoing.getOrDefault(key(r.job(), r.number()), List.of()));
+    }
+
     /** Follow the links from a first-step run through the steps. */
     @NonNull
     static Chain follow(
@@ -191,12 +209,16 @@ final class FlowModel {
             long nowMs) {
         Map<String, StatsStore.RunRow> byKey = byKey(runs);
         Map<String, List<StatsStore.LinkRow>> incoming = incoming(links);
+        Map<String, List<StatsStore.LinkRow>> outgoing = flow.except().isEmpty() ? Map.of() : outgoing(links);
         List<Chain> out = new ArrayList<>();
         Flow.Step first = flow.steps().get(0);
         long from = Math.max(since, measuredFrom(flow, byKey, incoming));
         for (StatsStore.RunRow r : runs) {
-            // a first-step run that does not count (e.g. aborted) starts no chain
-            if (r.startedMs() >= from && first.takes(r) && !flow.ignores(r.result())) {
+            // a first-step run that does not count (e.g. aborted) starts no chain; nor one of another flow's chain
+            if (r.startedMs() >= from
+                    && first.takes(r)
+                    && !flow.ignores(r.result())
+                    && !ofAnotherFlow(flow, r, outgoing)) {
                 out.add(follow(flow, r, byKey, incoming, nowMs));
             }
         }
